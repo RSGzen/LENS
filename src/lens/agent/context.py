@@ -74,6 +74,8 @@ Sandbox modules
 - ``kg_query`` is the same module, importable if you prefer
   ``kg_query.kg_neighbors(...)``.
 <<END:kg>>
+- ``networkx``, ``numpy``, ``pandas`` are importable. There is no shell, no
+  network, and no database driver.
 <<BEGIN:citation>>
 Citation graph
 - ``citation_neighbors(arxiv_ids)`` returns the 1-hop citation neighbourhood of
@@ -91,8 +93,6 @@ Citation graph
 - An abstract is for deciding what to fetch next, never evidence. Quote only chunk
   text and cite chunk ids.
 <<END:citation>>
-- ``networkx``, ``numpy``, ``pandas`` are importable. There is no shell, no
-  network, and no database driver.
 
 Payload shapes — do not guess them
 - ``retrieval_funnel`` -> ``dict``: ``chunks`` (a list of chunk rows, best first)
