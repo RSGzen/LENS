@@ -106,6 +106,26 @@ class PromptVariantTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prompt(variant="vibes")
 
+    def test_citation_block_follows_the_harness_flag(self) -> None:
+        text = prompt(variant="full", citation_graph=True)
+
+        self.assertIn("Citation graph", text)
+        self.assertIn("citation_neighbors", text)
+
+        off = prompt(variant="full", citation_graph=False)
+
+        self.assertNotIn("Citation graph", off)
+        self.assertNotIn("citation_neighbors", off)
+
+    def test_citation_block_is_full_only(self) -> None:
+        # The flat and document arms have no retrieval tools, so a citation block
+        # there would advertise a call that cannot exist.
+        for variant in ("naive", "document"):
+            text = prompt(variant=variant, citation_graph=True)
+
+            self.assertNotIn("Citation graph", text)
+            self.assertNotIn("citation_neighbors", text)
+
 
 class SubCallRouteTests(unittest.TestCase):
     def test_route_absent_when_sub_calls_are_off(self) -> None:
