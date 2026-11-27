@@ -273,5 +273,19 @@ class ScanRunTestCase(unittest.TestCase):
         self.assertFalse((self.runs_root / self.ABSENT_ID).exists())
 
 
+class QueryIdTestCase(unittest.TestCase):
+    def test_ids_named_in_the_question_are_read_from_it(self) -> None:
+        # They are known before the graph exists, so printing one is not a
+        # discovery; the scanner unions them into the known set.
+        ids = citation_usage._ids_in_text(
+            "Across arXiv 1803.01422, 2210.08185 and 2406.03209, what differs?"
+        )
+
+        self.assertEqual(ids, {"1803.01422", "2210.08185", "2406.03209"})
+
+    def test_prose_without_ids_yields_nothing(self) -> None:
+        self.assertEqual(citation_usage._ids_in_text("no identifiers here"), set())
+
+
 if __name__ == "__main__":
     unittest.main()

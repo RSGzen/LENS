@@ -161,6 +161,11 @@ def _args_ids(args: dict[str, Any] | None) -> set[str]:
     return ids
 
 
+def _ids_in_text(text: str) -> set[str]:
+    """Return every arXiv id a piece of text mentions."""
+    return {base_arxiv_id(token) for token in re.findall(r"\d{4}\.\d{4,5}", text)}
+
+
 def _funnel_paper_ids(payload: Any) -> set[str]:
     """Return the arXiv ids in one retrieval payload's chunk rows."""
     rows = payload.get("chunks") if isinstance(payload, dict) else payload
@@ -365,6 +370,13 @@ def scan_run(job: dict[str, Any], runs_root: Path) -> dict[str, Any]:
     turns = replay_turns(trajectory)
     summary = replay_summary(turns)
     known, payloads, texts, fetched = _read_turns(trajectory, turns)
+
+    # A paper the question names was read by the model before any graph existed, so
+    # printing it is not evidence that the graph was used. Without this union, a
+    # query that lists five ids scores U3 the moment one of them appears as an edge
+    # endpoint, which is exactly the cell the pre-registration expects to stay low.
+    known |= _ids_in_text(str(job.get("query") or ""))
+
     citations = resolve_citations(row["run_id"])
 
     row.update(analyse(known, payloads, texts, fetched, citations.citations))
