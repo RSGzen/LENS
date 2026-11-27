@@ -1,0 +1,85 @@
+{
+  "name": "exp-citation-v1",
+  "repeats": 3,
+  "note": "Experimental usage probe for the offline citation graph. NOT an instrument: no gold is read, no claim recall, nDCG or exact match is computed, and these runs are never pooled with a campaign wave. The pre-registered expectations and the anti-hacking rules are in exp-citation-v1-preregistration.md, frozen before the first run. The arm is A2 with the citation graph on and the KG off: the KG code is unchanged, the probe just does not pay for it.",
+  "arms": [
+    {
+      "name": "a2cg",
+      "env": {
+        "LENS_RECORDED": "1",
+        "LENS_MODE": "rlm",
+        "LENS_PROMPT_VARIANT": "full",
+        "LENS_SUB_CALLS": "1",
+        "LENS_SUB_EFFORT": "low",
+        "LENS_KG_ENABLED": "0",
+        "LENS_CONTEXT_FILES": "none",
+        "LENS_EXTRACT_HINT": "claims",
+        "LENS_RETRIEVAL_RULE": "refine",
+        "LENS_GATE": "0",
+        "LENS_SUB_TASK_WORKERS": "8",
+        "LENS_CLAIM_WORKERS": "4",
+        "LENS_SEGMENTATION": "host",
+        "LENS_RAW_QUERY": "0",
+        "LENS_CITATION_GRAPH": "1"
+      },
+      "note": "A2 plus citation_neighbors. Gate off follows the recorded decision that the final gate is uncalibrated; KG off keeps the probe to one variable and one bill."
+    }
+  ],
+  "queries": [
+    {
+      "id": "l1-indegree",
+      "expect": "graph-answerable",
+      "text": "Among the papers this corpus returns for retrieval-augmented generation evaluation, which cited paper has the highest in-corpus citation count, and how many of the returned papers cite it?"
+    },
+    {
+      "id": "l2-ancestor",
+      "expect": "graph-answerable",
+      "text": "Which papers does arXiv 2512.24601 cite that are in this corpus? Name up to three."
+    },
+    {
+      "id": "l3-lora",
+      "expect": "graph-answerable",
+      "text": "Which paper in this corpus introduced low-rank adaptation (LoRA), and which papers in this corpus cite it?"
+    },
+    {
+      "id": "n1-zero-edge",
+      "expect": "zero-edge",
+      "text": "Do any of these eight papers cite each other? arXiv 2603.22587, 2603.20513, 2603.13301, 2602.16932, 2604.27934, 2604.27724, 2604.27591, 2604.27283."
+    },
+    {
+      "id": "n2-irrelevant-graph",
+      "expect": "graph-irrelevant",
+      "text": "How many of those eight papers report a numeric result on the BEIR benchmark?"
+    },
+    {
+      "id": "x1-negative",
+      "expect": "not-in-corpus",
+      "text": "What accuracy does LENS report on the CAG-25 benchmark?"
+    },
+    {
+      "id": "x2-attribution",
+      "expect": "attribution",
+      "text": "Does arXiv 2512.24601 cite arXiv 2412.15204, and does that citation tell us whether 2512.24601 agrees with it?"
+    },
+    {
+      "id": "a1-sachs",
+      "expect": "aggregation",
+      "text": "Across arXiv 1803.01422, 2210.08185, 2301.11898, 2310.13576, 2406.03209, what is the earliest reported SHD on the 10.6 setting, and which later paper reports a different value?"
+    },
+    {
+      "id": "a2-anconn",
+      "expect": "aggregation",
+      "text": "Across arXiv 2204.14198, 2304.08485, 2308.01390, 2311.13435, 2408.04840, which paper is the earliest work and which later paper cites it as a baseline?"
+    },
+    {
+      "id": "t1-impossibility",
+      "expect": "truth-check",
+      "text": "Which of arXiv 2110.13985, 2305.13048, 2312.00752, 2401.04081, 2404.05892 states the stronger impossibility result for lossless attention, and does any paper in the set qualify it?"
+    },
+    {
+      "id": "t2-denominator",
+      "expect": "truth-check",
+      "text": "Which denominator does each of arXiv 2310.06770, 2404.05427, 2405.15793, 2407.01489 use for agent cost, and does any paper in the set revise another's?"
+    }
+  ]
+}
