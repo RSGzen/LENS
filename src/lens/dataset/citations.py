@@ -388,7 +388,10 @@ def neighbours(
             for target, count in cur.fetchall():
                 degrees[target] = int(count)
 
-    keep = seeds + [node for node in out_ids + in_ids if node not in seeds]
+    # Seed first, then out-neighbours, then cited-by; deduplicated because a paper
+    # can be both an out-neighbour and an in-neighbour, and counting it twice made
+    # ``nodes_dropped`` negative.
+    keep = list(dict.fromkeys(seeds + out_ids + in_ids))
     if len(keep) > max_nodes:
         keep = keep[: max(max_nodes, len(seeds))]
     kept = set(keep)

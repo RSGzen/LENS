@@ -332,6 +332,28 @@ class TestNeighbours(unittest.TestCase):
         self.assertTrue(payload["stats"]["truncated"])
         self.assertEqual(payload["stats"]["nodes"], 3)
 
+    def test_a_node_that_is_both_neighbour_kinds_is_counted_once(self) -> None:
+        # A paper can be an out-neighbour and a cited-by neighbour at the same
+        # time; it is one node, so the drop count cannot be negative.
+        rows: list[tuple[str, list[Any]]] = [
+            ("FROM citation_edges WHERE source_id = ANY", [(SEED, "2401.00001", "arxiv", 2021)]),
+            (
+                "WHERE target_id = ANY(%s) ORDER BY ref_year",
+                [("2401.00001", SEED, "arxiv", 2023)],
+            ),
+            (
+                "FROM papers p WHERE arxiv_id = ANY",
+                [(SEED, "Seed", None, True), ("2401.00001", "Shared", None, True)],
+            ),
+            ("GROUP BY target_id", [("2401.00001", 1)]),
+            ("FROM citation_refs", []),
+        ]
+        payload = neighbours(FakeConn(rows), [SEED])
+
+        self.assertEqual(payload["stats"]["nodes"], 2)
+        self.assertEqual(payload["stats"]["nodes_dropped"], 0)
+        self.assertFalse(payload["stats"]["truncated"])
+
     def test_no_seeds(self) -> None:
         payload = neighbours(FakeConn(), [])
         self.assertEqual(payload["summary"]["papers"], 0)
