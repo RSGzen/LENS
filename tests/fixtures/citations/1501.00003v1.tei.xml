@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xmlns="http://www.tei-c.org/ns/1.0">
+  <teiHeader>
+    <fileDesc>
+      <titleStmt><title>Fixture three</title></titleStmt>
+      <publicationStmt><p>Test fixture.</p></publicationStmt>
+      <sourceDesc><p>Test fixture.</p></sourceDesc>
+    </fileDesc>
+  </teiHeader>
+  <text>
+    <body>
+      <div>
+        <p>A paper that cites its own earlier version.</p>
+      </div>
+    </body>
+    <back>
+      <div type="references">
+        <listBibl>
+          <biblStruct>
+            <analytic>
+              <title>Fixture three</title>
+              <idno type="arXiv">arXiv:1501.00003v1</idno>
+            </analytic>
+            <monogr>
+              <imprint><date type="published" when="2015-01-01"/></imprint>
+            </monogr>
+          </biblStruct>
+          <biblStruct>
+            <analytic>
+              <title>A Cited Paper</title>
+              <idno type="arXiv">arXiv:2103.12345</idno>
+            </analytic>
+            <monogr>
+              <imprint><date type="published" when="2021-03-18"/></imprint>
+            </monogr>
+          </biblStruct>
+        </listBibl>
+      </div>
+    </back>
+  </text>
+</TEI>

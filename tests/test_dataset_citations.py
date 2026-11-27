@@ -185,6 +185,19 @@ class TestResolvePaper(unittest.TestCase):
         self.assertEqual(counts["out_total"], 2)
         self.assertEqual(counts["out_resolved"], 2)
 
+    def test_self_reference_is_not_an_edge(self) -> None:
+        # A paper that lists its own earlier version has resolved a reference,
+        # but the graph must not contain a self-loop: it would inflate in-degree.
+        source, edges, counts = resolve_paper(
+            FIXTURES / "1501.00003v1.tei.xml",
+            {"1501.00003", "2103.12345"},
+            {},
+        )
+        self.assertEqual(source, "1501.00003")
+        self.assertEqual(edges, [("1501.00003", "2103.12345", "arxiv", 2021)])
+        self.assertEqual(counts["out_total"], 2)
+        self.assertEqual(counts["out_resolved"], 2)
+
 
 class TestWriters(unittest.TestCase):
     def test_write_edges_one_batch(self) -> None:

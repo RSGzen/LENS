@@ -173,6 +173,10 @@ def resolve_paper(
             continue
         resolved += 1
         target, channel = hit
+        if target == source_id:
+            # A paper listing its own earlier version is not a citation edge;
+            # keeping it would make the node cite itself and inflate in-degree.
+            continue
         if target in at:
             index = at[target]
             if channel == "arxiv" and edges[index][2] != "arxiv":
