@@ -50,12 +50,43 @@ One arm, `a2cg`, identical to the frozen A2 treatment except:
 | `LENS_CITATION_GRAPH` | `1` | the feature under test |
 | `LENS_KG_ENABLED` | `0` | the KG is measured as not navigable; the probe does not pay for it |
 | `LENS_GATE` | `0` | the final gate is recorded as uncalibrated; leaving it on adds a paid variable |
+| `LENS_TOOL_SUMMARY_CHARS` | `12000` | the observation cap; see §2a |
 | everything else | frozen A2 values | `LENS_MODE=rlm`, `full`, sub-calls on, host segmentation, recorded |
 
+### 2a. Why the observation cap is raised
+
+The code default is 4,000 characters. `SANDBOX_STDOUT_MAX_CHARS` (6,000) cuts the raw
+capture first, so 12,000 means "no observation cut below the stdout ceiling". The
+change rests on a paired measurement of the same 18 I5 instances (`r1-cap12k`
+against the W5 v22 A2 rows, `campaigns/v22-w5-headline.csv`):
+
+| Metric | 4,000 | 12,000 | Δ |
+|---|---|---|---|
+| cost / run | $0.0448 | $0.0329 | **−27.0 %** |
+| wall clock | 212.1 s | 192.9 s | **−9.1 %** |
+| output tokens | 73,902 | 51,754 | −30.0 % |
+| input tokens | 105,256 | 116,505 | +10.7 % |
+| `sub_extract` calls | 6.17 | 3.83 | −38 % |
+| iteration-capped runs | 5 of 18 | 2 of 18 | −3 |
+
+Claim recall did not move (0.698 against 0.703, −0.005 [−0.188, +0.177]). Cost falls
+because output bills at 11× input, so fewer sub-task replies outweigh longer
+observations.
+
+The measurement reason matters more than the cost: this probe scores a run by what
+reached the **context**. At 4,000 characters a printed neighbour can be cut before
+the model sees it, which would score U2 for a run that did use the graph. The
+scanner therefore reads `turn.observation` and never `stdout_full`.
+
+**Recording.** The cap was not in the manifest's `arm` block, so the R1 runs cannot
+be told apart from their 4,000-character baseline by their own record. It is added
+to `arm_fingerprint` in this change (`context.observation_chars`,
+`context.stdout_chars`), so this probe's runs carry the value.
+
 **Confound, stated up front:** the prompt differs from A2 because the citation
-block is present and the KG block is not, and `citation_neighbors` is registered.
-These runs are therefore a **new rig** and are not comparable to the campaign's
-609 runs.
+block is present and the KG block is not, `citation_neighbors` is registered, and
+the observation cap is 12,000. These runs are a **new rig** and are not comparable
+to the campaign's 609 runs.
 
 ## 3. Usage ladder
 

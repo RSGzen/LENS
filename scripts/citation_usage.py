@@ -304,7 +304,12 @@ def _read_turns(
     fetched: set[str] = set()
 
     for turn in turns:
-        for text in (turn.completion, turn.observation, turn.stdout_full):
+        # What the model actually saw: its own message, the code it wrote, and the
+        # observation that entered the context. ``stdout_full`` is excluded on
+        # purpose - it is the raw capture *before* the observation cap, so counting
+        # it would credit a print the model never saw and turn a truncation into
+        # evidence of use.
+        for text in (turn.completion, turn.code, turn.observation):
             if text:
                 texts.append(text)
 

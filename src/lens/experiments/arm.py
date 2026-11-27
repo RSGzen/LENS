@@ -86,6 +86,13 @@ def arm_fingerprint(*, recorded: bool, replay: bool) -> dict[str, Any]:
             "enabled": config.GATE_ENABLED,
             "thresholds": dict(config.STAGE_THRESHOLDS),
         },
+        # Context caps are part of the harness an arm sets: raising the observation
+        # cap cut cost 27 % and iteration-capped runs from 5/18 to 2/18 on the same
+        # instances, so a run that changed it must not look like one that did not.
+        "context": {
+            "observation_chars": config.TOOL_RESULT_SUMMARY_CHARS,
+            "stdout_chars": config.SANDBOX_STDOUT_MAX_CHARS,
+        },
         "mode": {
             "recorded": recorded,
             "replay": replay,

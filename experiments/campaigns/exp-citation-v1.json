@@ -20,7 +20,8 @@
         "LENS_CLAIM_WORKERS": "4",
         "LENS_SEGMENTATION": "host",
         "LENS_RAW_QUERY": "0",
-        "LENS_CITATION_GRAPH": "1"
+        "LENS_CITATION_GRAPH": "1",
+        "LENS_TOOL_SUMMARY_CHARS": "12000"
       },
       "note": "A2 plus citation_neighbors. Gate off follows the recorded decision that the final gate is uncalibrated; KG off keeps the probe to one variable and one bill."
     }

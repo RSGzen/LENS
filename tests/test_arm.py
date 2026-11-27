@@ -29,6 +29,7 @@ class ArmFingerprintTestCase(unittest.TestCase):
                 "kg",
                 "citations",
                 "gate",
+                "context",
                 "mode",
                 "models",
                 "prompt",

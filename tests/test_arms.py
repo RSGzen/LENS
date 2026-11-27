@@ -174,6 +174,14 @@ class ArmFingerprintTests(unittest.TestCase):
             {"enabled": True, "in_limit": 7, "max_nodes": 42, "abstract_chars": 11},
         )
 
+    def test_records_the_context_caps(self) -> None:
+        # The observation cap changes cost by ~27 % and the number of capped runs;
+        # an unrecorded cap made two arms indistinguishable in the manifest.
+        arm = arm_fingerprint(recorded=True, replay=True)
+
+        self.assertEqual(arm["context"]["observation_chars"], config.TOOL_RESULT_SUMMARY_CHARS)
+        self.assertEqual(arm["context"]["stdout_chars"], config.SANDBOX_STDOUT_MAX_CHARS)
+
     def test_a_document_run_records_the_file_and_its_hash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "evidence.jsonl"
