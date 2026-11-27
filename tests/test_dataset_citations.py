@@ -186,8 +186,9 @@ class TestResolvePaper(unittest.TestCase):
         self.assertEqual(counts["out_resolved"], 2)
 
     def test_self_reference_is_not_an_edge(self) -> None:
-        # A paper that lists its own earlier version has resolved a reference,
-        # but the graph must not contain a self-loop: it would inflate in-degree.
+        # Nearly every bibliography lists the paper's own title. It is neither an
+        # edge nor a visible reference: counting it would credit every paper with
+        # one phantom resolution, so it leaves the counters too.
         source, edges, counts = resolve_paper(
             FIXTURES / "1501.00003v1.tei.xml",
             {"1501.00003", "2103.12345"},
@@ -195,8 +196,15 @@ class TestResolvePaper(unittest.TestCase):
         )
         self.assertEqual(source, "1501.00003")
         self.assertEqual(edges, [("1501.00003", "2103.12345", "arxiv", 2021)])
-        self.assertEqual(counts["out_total"], 2)
-        self.assertEqual(counts["out_resolved"], 2)
+        self.assertEqual(
+            counts,
+            {
+                "out_total": 1,
+                "out_resolved": 1,
+                "out_arxiv_missing": 0,
+                "out_no_id": 0,
+            },
+        )
 
 
 class TestWriters(unittest.TestCase):

@@ -184,7 +184,11 @@ def command_check(conn: Any) -> int:
     print(f"refs_arxiv_missing: {refs_missing}")
     print(f"refs_no_id: {refs_no_id}")
 
-    return 0 if edges else 1
+    accounted = refs_resolved + refs_missing + refs_no_id
+    consistent = accounted == refs_total
+    print(f"refs_accounted: {accounted} ({'ok' if consistent else 'MISMATCH against refs_total'})")
+
+    return 0 if edges and consistent else 1
 
 
 def build_parser() -> argparse.ArgumentParser:

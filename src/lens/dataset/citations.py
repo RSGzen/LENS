@@ -151,7 +151,9 @@ def resolve_paper(
     ``edges`` are ``(source_id, target_id, channel, ref_year)``, deduplicated by
     target, so two references to the same paper yield one edge. When the same
     target is reached by both channels the arXiv-id match wins: it is the more
-    certain of the two.
+    certain of the two. A reference to the paper itself is excluded from the
+    edges and from the counters, because nearly every bibliography lists its own
+    title.
     """
     source_path = Path(path)
     source_id = base_arxiv_id(source_path.name.removesuffix(".tei.xml"))
@@ -162,6 +164,7 @@ def resolve_paper(
     resolved = 0
     arxiv_missing = 0
     no_id = 0
+    self_refs = 0
 
     for ref in refs:
         hit = resolve_reference(ref, by_id, by_title)
@@ -171,12 +174,15 @@ def resolve_paper(
             else:
                 no_id += 1
             continue
-        resolved += 1
         target, channel = hit
         if target == source_id:
-            # A paper listing its own earlier version is not a citation edge;
-            # keeping it would make the node cite itself and inflate in-degree.
+            # Nearly every bibliography lists the paper's own title (a GROBID
+            # artefact). Counting it as resolved would credit every paper with one
+            # phantom visible reference and make the graph's coverage look better
+            # than it is, so it leaves the accounting as well as the edge set.
+            self_refs += 1
             continue
+        resolved += 1
         if target in at:
             index = at[target]
             if channel == "arxiv" and edges[index][2] != "arxiv":
@@ -186,7 +192,7 @@ def resolve_paper(
         edges.append((source_id, target, channel, ref.year))
 
     counts = {
-        "out_total": len(refs),
+        "out_total": len(refs) - self_refs,
         "out_resolved": resolved,
         "out_arxiv_missing": arxiv_missing,
         "out_no_id": no_id,
