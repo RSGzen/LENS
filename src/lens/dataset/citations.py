@@ -289,7 +289,13 @@ def neighbours(
         graph = nx.MultiDiGraph()
         return {
             "graph": nx.node_link_data(graph),
-            "summary": {"papers": 0, "edges": 0, "dangling": 0, "top_cited": []},
+            "summary": {
+                "papers": 0,
+                "edges": 0,
+                "dangling": 0,
+                "top_cited": [],
+                "seed_references": {"total": 0, "resolved": 0},
+            },
             "stats": stats,
         }
 
@@ -348,6 +354,19 @@ def neighbours(
             for row in cur.fetchall():
                 meta[row[0]] = (row[0], row[1], row[2], row[3])
 
+    # How much of each seed's bibliography is visible at all. Without it a model
+    # reads "nothing cited on X" as a global absence rather than a scope limit.
+    coverage: dict[str, tuple[int, int]] = {}
+    if seeds:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT source_id, out_total, out_resolved FROM citation_refs "
+                "WHERE source_id = ANY(%s)",
+                (seeds,),
+            )
+            for source, total, resolved in cur.fetchall():
+                coverage[source] = (int(total), int(resolved))
+
     degrees: dict[str, int] = {}
     if all_ids:
         with conn.cursor() as cur:
@@ -379,6 +398,8 @@ def neighbours(
         }
         if abstract_chars and row is not None and row[2]:
             attrs["abstract"] = row[2][:abstract_chars]
+        if node in coverage:
+            attrs["refs_total"], attrs["refs_resolved"] = coverage[node]
         graph.add_node(node, **attrs)
 
     edges_dropped = 0
@@ -410,5 +431,9 @@ def neighbours(
         "edges": graph.number_of_edges(),
         "dangling": dangling,
         "top_cited": [[node, -neg] for neg, node in top_cited[:5]],
+        "seed_references": {
+            "total": sum(pair[0] for pair in coverage.values()),
+            "resolved": sum(pair[1] for pair in coverage.values()),
+        },
     }
     return {"graph": nx.node_link_data(graph), "summary": summary, "stats": stats}

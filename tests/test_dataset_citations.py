@@ -234,7 +234,7 @@ class TestNeighbours(unittest.TestCase):
     def _conn(self) -> FakeConn:
         rows: list[tuple[str, list[Any]]] = [
             (
-                "WHERE source_id = ANY",
+                "FROM citation_edges WHERE source_id = ANY",
                 [
                     (SEED, "2401.00001", "arxiv", 2021),
                     (SEED, "9999.99999", "title", None),
@@ -259,6 +259,10 @@ class TestNeighbours(unittest.TestCase):
             (
                 "GROUP BY target_id",
                 [("2401.00001", 7), (SEED, 2)],
+            ),
+            (
+                "FROM citation_refs",
+                [(SEED, 48, 10)],
             ),
         ]
         return FakeConn(rows)
@@ -289,6 +293,9 @@ class TestNeighbours(unittest.TestCase):
         self.assertEqual(payload["summary"]["dangling"], 1)
         self.assertEqual(payload["summary"]["top_cited"][0], ["2401.00001", 7])
         self.assertLessEqual(len(payload["summary"]["top_cited"]), 5)
+        self.assertEqual(nodes[SEED]["refs_total"], 48)
+        self.assertEqual(nodes[SEED]["refs_resolved"], 10)
+        self.assertEqual(payload["summary"]["seed_references"], {"total": 48, "resolved": 10})
 
     def test_in_limit_caps_per_seed(self) -> None:
         payload = neighbours(self._conn(), [SEED], in_limit=1)
