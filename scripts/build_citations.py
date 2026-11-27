@@ -41,7 +41,7 @@ from lens.dataset.citations import (
 )
 from lens.dataset.paths import CorpusError, require_xml_corpus, resolve_corpus, tei_files
 from lens.db.connect import connect
-from lens.preflight import CORPUS, DB, require_environment
+from lens.preflight import DB, require_environment
 
 #: Papers accumulated before one write; small enough to lose little on a crash,
 #: large enough that the per-batch commit is not the cost.
@@ -204,7 +204,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments, then check, or build."""
     args = build_parser().parse_args(argv)
 
-    require_environment(need=(DB, CORPUS))
+    # The corpus is checked through ``resolve_corpus``/``require_xml_corpus`` below,
+    # which honours ``--xml-dir``; preflight would check the env default instead and
+    # reject a directory the command was explicitly pointed at.
+    require_environment(need=(DB,))
 
     for stream in (sys.stdout, sys.stderr):
         try:
