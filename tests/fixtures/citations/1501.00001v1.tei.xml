@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xmlns="http://www.tei-c.org/ns/1.0">
+  <teiHeader>
+    <fileDesc>
+      <titleStmt><title>Fixture one</title></titleStmt>
+      <publicationStmt><p>Test fixture.</p></publicationStmt>
+      <sourceDesc><p>Test fixture.</p></sourceDesc>
+    </fileDesc>
+  </teiHeader>
+  <text>
+    <body>
+      <div>
+        <p>Body text is irrelevant to the bibliography.</p>
+      </div>
+    </body>
+    <back>
+      <div type="references">
+        <listBibl>
+          <biblStruct>
+            <analytic>
+              <title>A Cited Paper</title>
+              <idno type="arXiv">arXiv:2103.12345</idno>
+            </analytic>
+            <monogr>
+              <imprint><date type="published" when="2021-03-18"/></imprint>
+            </monogr>
+          </biblStruct>
+          <biblStruct>
+            <analytic>
+              <title>  Attention Is
+                All You Need  </title>
+            </analytic>
+            <monogr>
+              <imprint><date type="published" when="2017-06-12"/></imprint>
+            </monogr>
+          </biblStruct>
+          <biblStruct>
+            <analytic>
+              <title>Nothing Else In The Corpus</title>
+            </analytic>
+          </biblStruct>
+        </listBibl>
+      </div>
+    </back>
+  </text>
+</TEI>

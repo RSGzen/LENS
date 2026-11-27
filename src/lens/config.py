@@ -325,6 +325,16 @@ KG_ROLE_FILTER = os.environ.get("LENS_KG_ROLE_FILTER", "1").strip() != "0"
 # A context-budget knob, not a scientific value (the summary is what the RLM sees).
 KG_SUMMARY_TOP_ENTITIES = int(os.environ.get("LENS_KG_SUMMARY_TOP", "20"))
 
+# --- citation graph (offline; see dataset/citations.py) -------------------
+#: Master switch. Off by default so an unmodified run's prompt is unchanged.
+CITATION_GRAPH_ENABLED = os.environ.get("LENS_CITATION_GRAPH", "0").strip() != "0"
+#: Cited-by edges materialised per seed paper.
+CITATION_IN_LIMIT = int(os.environ.get("LENS_CITATION_IN_LIMIT", "25"))
+#: Backstop on nodes in one tool payload; seeds are always kept.
+CITATION_MAX_NODES = int(os.environ.get("LENS_CITATION_MAX_NODES", "800"))
+#: Characters of abstract kept on a node (0 disables).
+CITATION_ABSTRACT_CHARS = int(os.environ.get("LENS_CITATION_ABSTRACT_CHARS", "400"))
+
 # ------------------------------------------------------------------ endpoints
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 JEV_ENDPOINT = "https://openrouter.ai/api/alpha/decisions"

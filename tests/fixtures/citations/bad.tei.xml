@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xmlns="http://www.tei-c.org/ns/1.0">
+  <text>
+    <body>
+      <div>
+        <p>This file is not valid XML on purpose: the div below is never closed.
+      </div>
+    </body>
+</TEI>
