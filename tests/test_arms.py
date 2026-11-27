@@ -158,6 +158,22 @@ class ArmFingerprintTests(unittest.TestCase):
         self.assertEqual(arm["mode"]["document_evidence"], config.DOCUMENT_EVIDENCE)
         self.assertIn("documents", arm["mode"])
 
+    def test_records_the_citation_graph_flags(self) -> None:
+        # A run that had the graph switched on must not look like one that did
+        # not: the tool changes the prompt, and the caps change its payload.
+        with (
+            patch.object(config, "CITATION_GRAPH_ENABLED", True),
+            patch.object(config, "CITATION_IN_LIMIT", 7),
+            patch.object(config, "CITATION_MAX_NODES", 42),
+            patch.object(config, "CITATION_ABSTRACT_CHARS", 11),
+        ):
+            arm = arm_fingerprint(recorded=True, replay=True)
+
+        self.assertEqual(
+            arm["citations"],
+            {"enabled": True, "in_limit": 7, "max_nodes": 42, "abstract_chars": 11},
+        )
+
     def test_a_document_run_records_the_file_and_its_hash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "evidence.jsonl"

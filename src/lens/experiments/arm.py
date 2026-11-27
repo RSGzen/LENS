@@ -76,6 +76,12 @@ def arm_fingerprint(*, recorded: bool, replay: bool) -> dict[str, Any]:
             "ontology_version": config.KG_ONTOLOGY_VERSION,
             "min_score": config.KG_MIN_SCORE,
         },
+        "citations": {
+            "enabled": config.CITATION_GRAPH_ENABLED,
+            "in_limit": config.CITATION_IN_LIMIT,
+            "max_nodes": config.CITATION_MAX_NODES,
+            "abstract_chars": config.CITATION_ABSTRACT_CHARS,
+        },
         "gate": {
             "enabled": config.GATE_ENABLED,
             "thresholds": dict(config.STAGE_THRESHOLDS),
