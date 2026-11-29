@@ -366,11 +366,12 @@ def _graph_goto(target: str) -> None:
     st.session_state["graph_chart_key"] = int(st.session_state.get("graph_chart_key", 0)) + 1
 
 
-def _selected_rows(event: Any) -> list[int]:
-    """Row indices from a dataframe selection event (empty when nothing is picked)."""
-    selection = getattr(event, "selection", None)
+def _button_click_row(key: str) -> int | None:
+    """The row a table button names, or ``None`` on any other rerun."""
+    state = st.session_state.get(key)
+    row = getattr(state, "row", None)
 
-    return list(getattr(selection, "rows", None) or [])
+    return row if isinstance(row, int) else None
 
 
 def _selected_point(event: Any) -> dict[str, Any] | None:
@@ -459,7 +460,7 @@ def _graph_figure(payload: dict[str, Any], seeds: Sequence[str]) -> Any:
             mode="markers+text",
             text=ids,
             textposition="top center",
-            textfont={"size": 9},
+            textfont={"size": 9, "color": "#111111"},
             customdata=ids,
             marker={
                 "size": figures_of_merit,
@@ -488,8 +489,8 @@ def page_graph() -> None:
     st.subheader(PAGE_GRAPH)
     st.caption(
         "Read-only over the offline citation graph, in a child process: no model is "
-        "called and no artifact is written. Click a hub row, a node or a table row to "
-        f"move; **Back** returns. At most {GRAPH_NODES} nodes are drawn for readability, "
+        "called and no artifact is written. Click **show** on a row, or a node, to move; "
+        f"**Back** returns. At most {GRAPH_NODES} nodes are drawn for readability, "
         "and the table below the chart lists every retained node."
     )
 
@@ -501,21 +502,28 @@ def page_graph() -> None:
     if hubs.get("ok") and hubs.get("found"):
         st.markdown("**Most-cited papers in the corpus**")
         hub_rows = [
-            {"id": row["arxiv_id"], "citations": row["in_degree"], "title": row["title"]}
+            {
+                "id": row["arxiv_id"],
+                "citations": row["in_degree"],
+                "title": row["title"],
+                "open": "show",
+            }
             for row in hubs["found"]
         ]
-        hub_event = st.dataframe(
+        st.dataframe(
             hub_rows,
             hide_index=True,
-            key="graph-hubs",
-            on_select="rerun",
-            selection_mode="single-row",
-            column_config={"citations": st.column_config.NumberColumn(format="%d")},
+            column_config={
+                "open": st.column_config.ButtonColumn(
+                    "open", type="tertiary", key="graph-hubs-open"
+                ),
+                "citations": st.column_config.NumberColumn(format="%d"),
+            },
         )
-        picked = _selected_rows(hub_event)
+        clicked = _button_click_row("graph-hubs-open")
 
-        if picked:
-            target = hub_rows[picked[0]]["id"]
+        if clicked is not None and 0 <= clicked < len(hub_rows):
+            target = hub_rows[clicked]["id"]
             if target != seed:
                 _graph_goto(target)
                 st.rerun()
@@ -583,19 +591,27 @@ def page_graph() -> None:
         st.caption(trimmed["note"])
 
     st.markdown("**Neighbourhood**")
-    rows = graphs.node_rows(payload)
-    node_event = st.dataframe(
+    rows = [
+        {
+            **row,
+            "in_corpus": "yes" if row["in_corpus"] else "no",
+            "has_chunks": "yes" if row["has_chunks"] else "no",
+            "open": "show",
+        }
+        for row in graphs.node_rows(payload)
+    ]
+    st.dataframe(
         rows,
         hide_index=True,
-        key="graph-nodes",
-        on_select="rerun",
-        selection_mode="single-row",
-        column_config={"in_degree": st.column_config.NumberColumn(format="%d")},
+        column_config={
+            "open": st.column_config.ButtonColumn("open", type="tertiary", key="graph-nodes-open"),
+            "in_degree": st.column_config.NumberColumn(format="%d"),
+        },
     )
-    picked_node = _selected_rows(node_event)
+    clicked = _button_click_row("graph-nodes-open")
 
-    if picked_node:
-        target = rows[picked_node[0]]["id"]
+    if clicked is not None and 0 <= clicked < len(rows):
+        target = rows[clicked]["id"]
         if target != seed:
             _graph_goto(target)
             st.rerun()
@@ -662,7 +678,17 @@ def render_citation_graph(view: data.RunView) -> None:
     if trimmed["note"]:
         st.caption(trimmed["note"])
 
-    st.dataframe(graphs.node_rows(payload), hide_index=True)
+    st.dataframe(
+        [
+            {
+                **row,
+                "in_corpus": "yes" if row["in_corpus"] else "no",
+                "has_chunks": "yes" if row["has_chunks"] else "no",
+            }
+            for row in graphs.node_rows(payload)
+        ],
+        hide_index=True,
+    )
 
 
 # -------------------------------------------------------- playback fragment
