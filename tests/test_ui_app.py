@@ -725,7 +725,7 @@ class UiGraphPageTestCase(unittest.TestCase):
         at = self._app(PAGE_RECORDED)
 
         self.assertEqual([str(e.value) for e in at.exception], [])
-        self.assertIn("Citation Graph (this run)", [s.value for s in at.subheader])
+        self.assertIn("Citation Graph (Current Run)", [s.value for s in at.subheader])
 
     def test_the_graph_page_renders_a_canned_neighbourhood(self) -> None:
         from lens.ui.app import PAGE_GRAPH

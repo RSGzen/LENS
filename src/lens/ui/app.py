@@ -569,7 +569,7 @@ def page_graph() -> None:
         st.session_state["graph_chart_key"] = int(st.session_state["graph_chart_key"]) + 1
         st.rerun()
 
-    st.caption(f"path: {graphs.breadcrumb(history, seed)}")
+    st.caption(f"Path: {graphs.breadcrumb(history, seed)}")
 
     envelope = data.graph_neighbours(seed)
     if not envelope.get("ok"):
@@ -649,13 +649,13 @@ def render_citation_graph(view: data.RunView) -> None:
         return
 
     st.divider()
-    st.subheader("Citation Graph (this run)")
+    st.subheader("Citation Graph (Current Run)")
     st.caption("The 1-hop neighbourhood the root asked for, read from the recorded payload.")
 
     index = 0
     if len(calls) > 1:
         labels = [
-            f"turn {turn_no} \u00b7 {len((tool.args or {}).get('arxiv_ids') or [])} seed(s)"
+            f"Turn {turn_no} \u00b7 {len((tool.args or {}).get('arxiv_ids') or [])} Seed(s)"
             for turn_no, tool in calls
         ]
         index = st.radio(
@@ -680,7 +680,7 @@ def render_citation_graph(view: data.RunView) -> None:
         return
 
     seeds = [str(value) for value in (tool.args or {}).get("arxiv_ids") or []]
-    st.caption(f"turn {turn_no} \u00b7 {graphs.stats_line(payload)}")
+    st.caption(f"Turn {turn_no} \u00b7 {graphs.stats_line(payload)}")
 
     figure = _graph_figure(payload, seeds)
     if figure is None:
