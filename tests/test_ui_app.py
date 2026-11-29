@@ -296,6 +296,62 @@ class UiAppTestCase(unittest.TestCase):
         self.assertEqual(at.selectbox(key="jump_turn").value, 0)
         self.assertIn("turn 1 of 2", [bar.text for bar in at.progress])
 
+    def _pick(self, at: "AppTest", run_id: str) -> None:
+        """Open ``run_id`` from the picker.
+
+        ``picker_sync`` is one run behind ``_open``, and the page re-points the widget
+        before it is drawn, so the selection needs a rerun of its own to stick.
+        """
+        at.run()
+        at.selectbox(key="run_picker").select(run_id).run()
+
+    def test_the_cursor_survives_leaving_the_page(self) -> None:
+        from lens.ui.app import PAGE_LIVE, PAGE_RECORDED
+
+        at = self._app()
+        step = [button for button in at.button if button.label.endswith("Step ▶")][0]
+        step.click().run()
+        self.assertEqual(at.session_state["cursor"], 1)
+
+        at.session_state["page"] = PAGE_LIVE
+        at.run()
+        at.session_state["page"] = PAGE_RECORDED
+        at.run()
+
+        self.assertEqual(at.session_state["cursor"], 1)
+        self.assertEqual([str(e.value) for e in at.exception], [])
+
+    def test_each_run_keeps_its_own_cursor(self) -> None:
+        # The position belongs to the run, not to the page: opening a second run
+        # starts at its own turn 0 and reopening the first resumes where it was left.
+        self._make_run("run-ui-2")
+        at = self._app()
+        step = [button for button in at.button if button.label.endswith("Step ▶")][0]
+        step.click().run()
+        self.assertEqual(at.session_state["cursor"], 1)
+
+        self._pick(at, "run-ui-2")
+        self.assertEqual(at.session_state["run_id"], "run-ui-2")
+        self.assertEqual(at.session_state["cursor"], 0)
+
+        self._pick(at, "run-ui")
+        self.assertEqual(at.session_state["run_id"], "run-ui")
+        self.assertEqual(at.session_state["cursor"], 1)
+        self.assertEqual([str(e.value) for e in at.exception], [])
+
+    def test_a_remembered_cursor_past_the_last_turn_is_clamped(self) -> None:
+        # A stale entry (or a log that shrank) must not point past the end: the
+        # meters index `turns[cursor]`, so an out-of-range cursor would raise.
+        at = AppTest.from_file(str(APP), default_timeout=120)
+        at.session_state["cursors"] = {"run-ui": 99}
+        at.run()
+
+        at.selectbox(key="run_picker").select("run-ui").run()
+
+        self.assertEqual(at.session_state["run_id"], "run-ui")
+        self.assertEqual(at.session_state["cursor"], 1)  # two turns, so last is 1
+        self.assertEqual([str(e.value) for e in at.exception], [])
+
     def test_reasoning_is_shown_outside_the_expander(self) -> None:
         at = self._app()
 
@@ -648,7 +704,11 @@ class UiGraphPageTestCase(unittest.TestCase):
                 return_value={
                     "ok": True,
                     "found": [
-                        {"arxiv_id": "2512.24601", "in_degree": 33, "title": "Recursive Language Models"}
+                        {
+                            "arxiv_id": "2512.24601",
+                            "in_degree": 33,
+                            "title": "Recursive Language Models",
+                        }
                     ],
                 },
             ),

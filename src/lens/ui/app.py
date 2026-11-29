@@ -111,7 +111,7 @@ TOOL_NONE = "— no tool —"
 STATE: dict[str, Any] = {
     "page": PAGE_RECORDED,  # PAGE_RECORDED | PAGE_LIVE
     "run_id": None,  # the selected run; mirrored in ``st.query_params["run"]``
-    "cursor": 0,  # the last turn shown (playback position)
+    "cursor": 0,  # the last turn shown (playback position, restored on open)
     "playing": False,  # Play is running (drives ``st.fragment(run_every=)``)
     "graph_seed": data.DEFAULT_GRAPH_SEED,  # the paper the graph page is centred on
     "graph_chart_key": 0,  # bumped on every move, so a click cannot re-fire
@@ -129,6 +129,10 @@ def _init_state() -> None:
     # A list cannot live in STATE: setdefault would share one object across sessions.
     st.session_state.setdefault("graph_history", [])
 
+    # The playback position per run, so returning to a run resumes where it was
+    # left. A dict cannot live in STATE either, for the same reason.
+    st.session_state.setdefault("cursors", {})
+
     # A page name can outlive a rename of the page itself (session state survives a
     # hot reload), and ``st.radio(index=...)`` raises on a value it does not know.
     if st.session_state.get("page") not in PAGES:
@@ -142,11 +146,21 @@ def _init_state() -> None:
 
 
 def _open(run_id: str) -> None:
-    """Select ``run_id`` for playback and restart the cursor at turn 0."""
+    """Select ``run_id`` for playback, back at the turn it was left on.
+
+    A run opened for the first time starts at turn 0; a run already visited resumes
+    from its remembered cursor. The position is clamped to the run in
+    :func:`render_playback`, because the log is what knows how many turns exist.
+    """
     st.session_state["run_id"] = run_id
-    st.session_state["cursor"] = 0
+    st.session_state["cursor"] = int(st.session_state["cursors"].get(run_id, 0))
     st.session_state["playing"] = False
     st.query_params["run"] = run_id
+
+
+def _remember_cursor(run_id: str, cursor: int) -> None:
+    """Store the playback position for ``run_id``, so opening it again resumes here."""
+    st.session_state["cursors"][run_id] = cursor
 
 
 @st.cache_data(show_spinner=False)
@@ -694,6 +708,9 @@ def render_citation_graph(view: data.RunView) -> None:
 # -------------------------------------------------------- playback fragment
 def render_playback(view: data.RunView) -> None:
     """The cursor-dependent block (U3–U7), rendered inside one fragment."""
+    # A remembered position can outlive the log (a fork, a re-imported bundle):
+    # clamp before anything indexes ``view.turns`` with it.
+    st.session_state["cursor"] = min(st.session_state["cursor"], max(len(view.turns) - 1, 0))
     _advance(view)
     render_controls(view)
     render_meters(view)
@@ -715,6 +732,7 @@ def _advance(view: data.RunView) -> None:
         return
 
     st.session_state["cursor"] += 1
+    _remember_cursor(view.run_id, st.session_state["cursor"])
 
 
 def render_controls(view: data.RunView) -> None:
@@ -751,7 +769,10 @@ def render_controls(view: data.RunView) -> None:
     # is exactly the reported bug: dropdown says turn 7, the playback is on 5.
     cursor = st.session_state["cursor"]
 
-    if st.session_state.get("jump_sync") != cursor:
+    # The picker owns its widget state, so it is re-pointed at the cursor whenever
+    # that moved — or whenever the page was left and returned to, which drops the
+    # widget and would make it report its first option (turn 0) as a jump.
+    if "jump_turn" not in st.session_state or st.session_state.get("jump_sync") != cursor:
         st.session_state["jump_turn"] = cursor
         st.session_state["jump_sync"] = cursor
 
@@ -766,6 +787,10 @@ def render_controls(view: data.RunView) -> None:
     if jumped != cursor:
         st.session_state["cursor"] = jumped
         st.session_state["playing"] = False
+
+    # Step, jump and the Play tick all land here with the movement already applied,
+    # so one write remembers the position for this run.
+    _remember_cursor(view.run_id, st.session_state["cursor"])
 
     with export.popover("Export"):
         destination = st.text_input(
