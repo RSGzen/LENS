@@ -34,7 +34,9 @@ class TrimTests(unittest.TestCase):
     def test_seed_kept_first_though_least_cited(self):
         nodes = [node("2401.00001", 9), node("2401.00002", 1), node("2401.00003", 5)]
         out = graphs.trim(payload(nodes), ["2401.00002"])
-        self.assertEqual([n["id"] for n in out["nodes"]], ["2401.00002", "2401.00001", "2401.00003"])
+        self.assertEqual(
+            [n["id"] for n in out["nodes"]], ["2401.00002", "2401.00001", "2401.00003"]
+        )
 
     def test_seeds_survive_a_cap_smaller_than_the_seed_count(self):
         nodes = [node("a", 1), node("b", 2), node("c", 3)]
@@ -165,10 +167,13 @@ class IsArxivIdTests(unittest.TestCase):
     def test_accepted(self):
         self.assertTrue(graphs.is_arxiv_id("2512.24601"))
         self.assertTrue(graphs.is_arxiv_id(" 2512.24601v2 "))
+        self.assertTrue(
+            graphs.is_arxiv_id("2512.2460")
+        )  # 4 digits is the older, still valid length
 
     def test_rejected(self):
-        self.assertFalse(graphs.is_arxiv_id("2512.2460"))
         self.assertFalse(graphs.is_arxiv_id("abc"))
+        self.assertFalse(graphs.is_arxiv_id("2512.246011"))
 
 
 if __name__ == "__main__":
