@@ -40,7 +40,10 @@ lens = "lens:main"
 # ``lens-repl`` image and the no-key suite must never need Streamlit.
 # ``st.fragment(run_every=)`` needs >= 1.37.
 [project.optional-dependencies]
-ui = ["streamlit>=1.37"]
+ui = [
+    "plotly>=5.24",
+    "streamlit>=1.37",
+]
 
 [build-system]
 requires = ["uv_build>=0.12.20,<0.13.0"]

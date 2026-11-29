@@ -8,6 +8,8 @@ JSON object:
     python -m lens.lookup paper 2407.21049
     python -m lens.lookup chunk <chunk_uuid> [<chunk_uuid> ...]
     python -m lens.lookup graph 2512.24601 [--in-limit N]
+    python -m lens.lookup hubs [--limit N]
+    python -m lens.lookup graph 2512.24601 [--in-limit N]
 
 Output shape, always one object, never a traceback:
 
@@ -65,6 +67,15 @@ ARXIV_ID_RE = re.compile(r"^\d{4}\.\d{4,5}(?:v\d+)?$")
 #: A chunk id as the corpus stores it.
 CHUNK_ID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+#: Hubs: the most-cited papers, counted over the whole graph. One grouped scan,
+#: ordered by degree so the page gets a stable top-k without sorting in Python.
+HUBS_SQL = (
+    "SELECT e.target_id AS arxiv_id, count(*) AS in_degree, p.title "
+    "FROM citation_edges e LEFT JOIN papers p ON p.arxiv_id = e.target_id "
+    "GROUP BY e.target_id, p.title "
+    "ORDER BY in_degree DESC, e.target_id LIMIT %s"
 )
 
 #: One call is a person pasting ids; a larger list is a script, and it belongs in SQL.
@@ -234,7 +245,32 @@ def lookup_graph(conn: Any, arxiv_id: str, *, in_limit: int | None = None) -> di
     except Exception as exc:  # noqa: BLE001 - the caller shows the message, never a traceback
         return _fail(f"query failed: {type(exc).__name__}")
 
-    return {"ok": True, "graph": payload, "missing": _seed_missing(payload, cleaned)}
+    return {"ok": True, "neighbours": payload, "missing": _seed_missing(payload, cleaned)}
+
+
+def lookup_hubs(conn: Any, limit: int = 20) -> dict[str, Any]:
+    """Return the most-cited papers in the corpus by in-corpus in-degree."""
+    if not isinstance(limit, int) or not 1 <= limit <= 100:
+        return _fail(f"limit must be an integer in 1..100, got {limit!r}")
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute(HUBS_SQL, (limit,))
+            rows = _rows(cur)
+    except Exception as exc:  # noqa: BLE001 - the caller shows the message, never a traceback
+        return _fail(f"query failed: {type(exc).__name__}")
+
+    return {
+        "ok": True,
+        "found": [
+            {
+                "arxiv_id": str(row.get("arxiv_id")),
+                "in_degree": int(row.get("in_degree") or 0),
+                "title": str(row.get("title") or ""),
+            }
+            for row in rows
+        ],
+    }
 
 
 def _seed_missing(payload: dict[str, Any], arxiv_id: str) -> list[str]:
@@ -267,6 +303,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     graph.add_argument("arxiv_id")
     graph.add_argument("--in-limit", type=int, default=None)
 
+    hubs = sub.add_parser("hubs", help="most-cited papers by in-corpus in-degree")
+    hubs.add_argument("--limit", type=int, default=20)
+
     args = parser.parse_args(argv)
 
     from lens.db.connect import connect
@@ -277,6 +316,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 payload = lookup_paper(conn, args.arxiv_id)
             elif args.what == "graph":
                 payload = lookup_graph(conn, args.arxiv_id, in_limit=args.in_limit)
+            elif args.what == "hubs":
+                payload = lookup_hubs(conn, args.limit)
             else:
                 payload = lookup_chunks(conn, args.chunk_ids)
     except Exception as exc:  # noqa: BLE001 - a missing database is a message, not a crash

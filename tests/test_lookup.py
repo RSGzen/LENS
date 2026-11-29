@@ -156,6 +156,31 @@ class ChunkLookupTestCase(unittest.TestCase):
         self.assertIn("at most", payload["error"])
 
 
+class HubsLookupTestCase(unittest.TestCase):
+    def test_rows_come_back_with_degree_and_title(self) -> None:
+        conn = _Conn(
+            [("2303.08774", 10705, "GPT-4 Technical Report"), ("2201.11903", 9962, None)],
+            ["arxiv_id", "in_degree", "title"],
+        )
+        result = lookup.lookup_hubs(conn, 5)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            result["found"],
+            [
+                {"arxiv_id": "2303.08774", "in_degree": 10705, "title": "GPT-4 Technical Report"},
+                {"arxiv_id": "2201.11903", "in_degree": 9962, "title": ""},
+            ],
+        )
+        self.assertEqual(conn.cursor_obj.params, (5,))
+
+    def test_a_bad_limit_is_a_failure(self) -> None:
+        for limit in (0, -1, 101):
+            result = lookup.lookup_hubs(_Conn([], ["arxiv_id", "in_degree", "title"]), limit)
+
+            self.assertFalse(result["ok"])
+
+
 class GraphLookupTestCase(unittest.TestCase):
     SEED = "2512.24601"
 
@@ -185,7 +210,7 @@ class GraphLookupTestCase(unittest.TestCase):
             result = lookup.lookup_graph(conn, f" {self.SEED} ")
 
         self.assertTrue(result["ok"])
-        self.assertEqual(result["graph"], payload)
+        self.assertEqual(result["neighbours"], payload)
         self.assertEqual(result["missing"], [])
         fake.assert_called_once_with(conn, [self.SEED], in_limit=None)
 
