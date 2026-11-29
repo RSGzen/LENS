@@ -9,12 +9,11 @@ JSON object:
     python -m lens.lookup chunk <chunk_uuid> [<chunk_uuid> ...]
     python -m lens.lookup graph 2512.24601 [--in-limit N]
     python -m lens.lookup hubs [--limit N]
-    python -m lens.lookup graph 2512.24601 [--in-limit N]
 
 Output shape, always one object, never a traceback:
 
     {"ok": true,  "found": [{"column": value, ...}], "missing": [...]}
-    {"ok": true,  "graph": {"graph": {...}, "summary": {...}, "stats": {...}}}
+    {"ok": true,  "neighbours": {"graph": {...}, "summary": {...}, "stats": {...}}}
     {"ok": false, "error": "..."}
 
 ``missing`` lists the ids that were asked for and are not in the table, so "no such
