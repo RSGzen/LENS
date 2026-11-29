@@ -258,6 +258,29 @@ def write_ref_counts(
     return _write(conn, _REFS_SQL, rows, batch_size)
 
 
+def load_index(conn: Any) -> tuple[set[str], dict[str, str]]:
+    """Read ``papers`` into an id set and a normalised-title to id map.
+
+    The first id wins a title collision, so the mapping does not depend on row
+    order. Both the graph builder and the precision sampler resolve against the
+    same index, so a sampled edge is found again by the same rule that made it.
+    """
+    by_id: set[str] = set()
+    by_title: dict[str, str] = {}
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT arxiv_id, title FROM papers")
+        for arxiv_id, title in cur.fetchall():
+            base = base_arxiv_id(str(arxiv_id))
+            if not base:
+                continue
+            by_id.add(base)
+            if title:
+                by_title.setdefault(normalise_title(str(title)), base)
+
+    return by_id, by_title
+
+
 def _seed_ids(arxiv_ids: Iterable[str]) -> list[str]:
     seeds: list[str] = []
     for value in arxiv_ids:

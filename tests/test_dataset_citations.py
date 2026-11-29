@@ -12,6 +12,7 @@ from lens.dataset.citations import (
     base_arxiv_id,
     extract_references,
     id_year,
+    load_index,
     neighbours,
     normalise_title,
     resolve_paper,
@@ -205,6 +206,24 @@ class TestResolvePaper(unittest.TestCase):
                 "out_no_id": 0,
             },
         )
+
+
+class TestLoadIndex(unittest.TestCase):
+    def test_ids_and_first_title_wins(self) -> None:
+        rows = [
+            (
+                "SELECT arxiv_id, title FROM papers",
+                [
+                    ("2106.09685", "LoRA: Low-Rank Adaptation of Large Language Models"),
+                    ("2106.09686", "LoRA: Low-Rank Adaptation of Large Language Models"),
+                    ("2401.00001", None),
+                ],
+            )
+        ]
+        by_id, by_title = load_index(FakeConn(rows))
+
+        self.assertEqual(by_id, {"2106.09685", "2106.09686", "2401.00001"})
+        self.assertEqual(by_title, {"loralowrankadaptationoflargelanguagemodels": "2106.09685"})
 
 
 class TestWriters(unittest.TestCase):

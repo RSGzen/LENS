@@ -33,8 +33,7 @@ from typing import Any
 
 from lens.dataset.chunks import eta_calculation
 from lens.dataset.citations import (
-    base_arxiv_id,
-    normalise_title,
+    load_index,
     resolve_paper,
     write_edges,
     write_ref_counts,
@@ -63,28 +62,6 @@ def _init(by_id: set[str], by_title: dict[str, str]) -> None:
 def _work(path: str) -> tuple[str, list[tuple[str, str, str, int | None]], dict[str, int]]:
     """Resolve one TEI file inside a worker process."""
     return resolve_paper(path, _BY_ID, _BY_TITLE)
-
-
-def _load_index(conn: Any) -> tuple[set[str], dict[str, str]]:
-    """Read ``papers`` into an id set and a normalised-title -> id map.
-
-    The first id wins a title collision, so the mapping does not depend on row
-    order.
-    """
-    by_id: set[str] = set()
-    by_title: dict[str, str] = {}
-
-    with conn.cursor() as cur:
-        cur.execute("SELECT arxiv_id, title FROM papers")
-        for arxiv_id, title in cur.fetchall():
-            base = base_arxiv_id(str(arxiv_id))
-            if not base:
-                continue
-            by_id.add(base)
-            if title:
-                by_title.setdefault(normalise_title(str(title)), base)
-
-    return by_id, by_title
 
 
 def _truncate(conn: Any) -> None:
@@ -242,7 +219,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     start = time.perf_counter()
     with connect(autocommit=True) as conn:
-        by_id, by_title = _load_index(conn)
+        by_id, by_title = load_index(conn)
         print(f"papers: {len(by_id)} id(s), {len(by_title)} title(s) to match against")
 
         if not args.append:
