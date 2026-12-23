@@ -24,7 +24,18 @@ class ArmFingerprintTestCase(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(arm)), arm)
         self.assertEqual(
             set(arm),
-            {"retrieval", "kg", "gate", "mode", "models", "prompt", "reasoning", "workers"},
+            {
+                "retrieval",
+                "kg",
+                "citations",
+                "gate",
+                "context",
+                "mode",
+                "models",
+                "prompt",
+                "reasoning",
+                "workers",
+            },
         )
         self.assertEqual(arm["prompt"]["variant"], config.PROMPT_VARIANT)
         self.assertEqual(arm["prompt"]["context_files"], config.CONTEXT_FILES)

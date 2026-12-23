@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import lens.run as run_module
 from lens import config
@@ -114,6 +114,52 @@ class BuildRuntimeWiringTestCase(unittest.TestCase):
 
         self.assertIsInstance(captured["verifier"], DirectionVerifier)
         self.assertIsNotNone(captured["verifier"])
+
+    def _register_with_citation_flag(self, enabled: bool) -> dict[str, object]:
+        """Build the runtime with the flag set, and return what was registered."""
+        captured: dict[str, object] = {}
+
+        class FakeRegistry:
+            def register(self, name, func) -> None:
+                captured[name] = func
+
+        trajectory_cls = Mock()
+        trajectory_cls.return_value.run_dir = Path(tempfile.mkdtemp())
+
+        with (
+            patch.object(run_module, "Trajectory", trajectory_cls),
+            patch.object(run_module, "LensClient"),
+            patch.object(run_module, "connect"),
+            patch.object(run_module, "Embedder"),
+            patch.object(run_module, "Reranker"),
+            patch.object(run_module, "GlinerExtractor"),
+            patch.object(run_module, "ToolRegistry", FakeRegistry),
+            patch.object(run_module, "ToolServer"),
+            patch.object(run_module, "SandboxSession"),
+            patch.object(run_module, "Runtime"),
+            patch.object(run_module.config, "CITATION_GRAPH_ENABLED", enabled),
+        ):
+            run_module.build_runtime("q", f"wiring-citation-{enabled}")
+
+        return captured
+
+    def test_citation_neighbors_is_registered_when_enabled(self) -> None:
+        payload = {"graph": {}, "summary": {}, "stats": {}}
+        fake = Mock(return_value=payload)
+
+        captured = self._register_with_citation_flag(True)
+
+        self.assertIn("citation_neighbors", captured)
+
+        # The closure reads the module global, so patching it here is what makes
+        # "the tool calls neighbours()" observable without a database.
+        with patch.object(run_module, "neighbours", fake):
+            self.assertEqual(captured["citation_neighbors"](["2301.00001"]), payload)  # type: ignore[operator]
+
+        self.assertEqual(fake.call_args.args[1], ["2301.00001"])
+
+    def test_citation_neighbors_is_absent_when_disabled(self) -> None:
+        self.assertNotIn("citation_neighbors", self._register_with_citation_flag(False))
 
 
 class MainWiringTestCase(unittest.TestCase):

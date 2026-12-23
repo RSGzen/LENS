@@ -76,6 +76,23 @@ Sandbox modules
 <<END:kg>>
 - ``networkx``, ``numpy``, ``pandas`` are importable. There is no shell, no
   network, and no database driver.
+<<BEGIN:citation>>
+Citation graph
+- ``citation_neighbors(arxiv_ids)`` returns the 1-hop citation neighbourhood of
+  the papers you name, as node-link JSON: ``cg = nx.node_link_graph(payload["graph"])``.
+  A node is a paper with ``title``, ``year``, ``in_degree`` (how many corpus papers
+  cite it), ``has_chunks`` and a short ``abstract``; an edge is ``cites`` with
+  ``channel`` and ``ref_year``.
+- Use it when the question is about lineage or attribution: which paper introduced
+  a method, what a paper builds on, or which of two papers is the later work. An
+  edge is a citation, not a verdict: it never says a paper agrees or disagrees.
+- ``in_corpus: false`` means the corpus has no text for that paper. Do not call
+  ``fetch_paper_chunks`` on it. A seed node's ``refs_total`` and ``refs_resolved``
+  say how much of its bibliography is visible at all, so "it cites nothing on X"
+  describes the visible subset, not the paper.
+- An abstract is for deciding what to fetch next, never evidence. Quote only chunk
+  text and cite chunk ids.
+<<END:citation>>
 
 Payload shapes — do not guess them
 - ``retrieval_funnel`` -> ``dict``: ``chunks`` (a list of chunk rows, best first)
@@ -438,6 +455,7 @@ def build_system_prompt(
     question: str = "",
     segmentation: str | None = None,
     raw_query: bool | None = None,
+    citation_graph: bool | None = None,
 ) -> str:
     """Fill the template for ``variant`` (default: the configured one).
 
@@ -446,11 +464,12 @@ def build_system_prompt(
     field that changes per turn would invalidate the provider's prefix cache.
     Live usage travels in the per-turn tail (:func:`budget_usage_line`).
 
-    ``kg``, ``sub_calls``, ``segmentation`` and ``raw_query`` default to the
-    configured flags, so the instruction block describes the harness that exists.
-    A root-segmented run gets the bucket definitions and the write-it-yourself
-    instruction; a host-segmented run keeps the `query.json` block. Replacement is
-    ``str.replace``, not ``str.format``: the payloads contain JSON braces.
+    ``kg``, ``sub_calls``, ``segmentation``, ``raw_query`` and ``citation_graph``
+    default to the configured flags, so the instruction block describes the harness
+    that exists. A root-segmented run gets the bucket definitions and the
+    write-it-yourself instruction; a host-segmented run keeps the `query.json` block.
+    Replacement is ``str.replace``, not ``str.format``: the payloads contain JSON
+    braces.
     """
     chosen = (variant or config.PROMPT_VARIANT).strip().lower()
 
@@ -461,6 +480,7 @@ def build_system_prompt(
         (config.SEGMENTATION if segmentation is None else segmentation).strip().lower()
     )
     raw_on = config.RAW_QUERY if raw_query is None else raw_query
+    citation_on = config.CITATION_GRAPH_ENABLED if citation_graph is None else citation_graph
 
     text = _render_blocks(
         _TEMPLATES[chosen],
@@ -470,6 +490,7 @@ def build_system_prompt(
             "hostbuckets": segmentation_on != "root",
             "rootbuckets": segmentation_on == "root",
             "rawquery": bool(raw_on) or segmentation_on == "root",
+            "citation": citation_on,
         },
     )
 

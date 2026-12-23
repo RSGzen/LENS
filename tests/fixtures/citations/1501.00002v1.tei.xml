@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<TEI xmlns="http://www.tei-c.org/ns/1.0">
+  <teiHeader>
+    <fileDesc>
+      <titleStmt><title>Fixture two</title></titleStmt>
+      <publicationStmt><p>Test fixture.</p></publicationStmt>
+      <sourceDesc><p>Test fixture.</p></sourceDesc>
+    </fileDesc>
+  </teiHeader>
+  <text>
+    <body>
+      <div>
+        <p>A paper with an empty bibliography.</p>
+      </div>
+    </body>
+  </text>
+</TEI>

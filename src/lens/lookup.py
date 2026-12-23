@@ -7,14 +7,18 @@ JSON object:
 
     python -m lens.lookup paper 2407.21049
     python -m lens.lookup chunk <chunk_uuid> [<chunk_uuid> ...]
+    python -m lens.lookup graph 2512.24601 [--in-limit N]
+    python -m lens.lookup hubs [--limit N]
 
 Output shape, always one object, never a traceback:
 
     {"ok": true,  "found": [{"column": value, ...}], "missing": [...]}
+    {"ok": true,  "neighbours": {"graph": {...}, "summary": {...}, "stats": {...}}}
     {"ok": false, "error": "..."}
 
 ``missing`` lists the ids that were asked for and are not in the table, so "no such
-paper" is a result rather than an empty list a caller has to interpret.
+paper" is a result rather than an empty list a caller has to interpret. The ``graph``
+lookup reports the seed there when the graph payload marks it ``in_corpus`` false.
 
 Embedding columns are not selected. They are the largest thing in both tables, no
 reader can use a 512-float vector, and returning them would make a one-row lookup
@@ -28,6 +32,8 @@ import json
 import re
 import sys
 from typing import Any, Sequence
+
+from lens.dataset.citations import base_arxiv_id, neighbours
 
 #: Paper columns a reader can use. ``abstract_embedding`` is deliberately absent.
 PAPER_COLUMNS: tuple[str, ...] = (
@@ -60,6 +66,15 @@ ARXIV_ID_RE = re.compile(r"^\d{4}\.\d{4,5}(?:v\d+)?$")
 #: A chunk id as the corpus stores it.
 CHUNK_ID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+#: Hubs: the most-cited papers, counted over the whole graph. One grouped scan,
+#: ordered by degree so the page gets a stable top-k without sorting in Python.
+HUBS_SQL = (
+    "SELECT e.target_id AS arxiv_id, count(*) AS in_degree, p.title "
+    "FROM citation_edges e LEFT JOIN papers p ON p.arxiv_id = e.target_id "
+    "GROUP BY e.target_id, p.title "
+    "ORDER BY in_degree DESC, e.target_id LIMIT %s"
 )
 
 #: One call is a person pasting ids; a larger list is a script, and it belongs in SQL.
@@ -217,6 +232,61 @@ def lookup_chunks(conn: Any, chunk_ids: Sequence[str]) -> dict[str, Any]:
     return {"ok": True, "found": rows, "missing": missing}
 
 
+def lookup_graph(conn: Any, arxiv_id: str, *, in_limit: int | None = None) -> dict[str, Any]:
+    """Validate one arXiv id and return its 1-hop citation graph."""
+    cleaned = (arxiv_id or "").strip()
+
+    if not ARXIV_ID_RE.match(cleaned):
+        return _fail(f"{cleaned!r} is not an arXiv id (YYMM.NNNN, optionally versioned)")
+
+    try:
+        payload = neighbours(conn, [cleaned], in_limit=in_limit)
+    except Exception as exc:  # noqa: BLE001 - the caller shows the message, never a traceback
+        return _fail(f"query failed: {type(exc).__name__}")
+
+    return {"ok": True, "neighbours": payload, "missing": _seed_missing(payload, cleaned)}
+
+
+def lookup_hubs(conn: Any, limit: int = 20) -> dict[str, Any]:
+    """Return the most-cited papers in the corpus by in-corpus in-degree."""
+    if not isinstance(limit, int) or not 1 <= limit <= 100:
+        return _fail(f"limit must be an integer in 1..100, got {limit!r}")
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute(HUBS_SQL, (limit,))
+            rows = _rows(cur)
+    except Exception as exc:  # noqa: BLE001 - the caller shows the message, never a traceback
+        return _fail(f"query failed: {type(exc).__name__}")
+
+    return {
+        "ok": True,
+        "found": [
+            {
+                "arxiv_id": str(row.get("arxiv_id")),
+                "in_degree": int(row.get("in_degree") or 0),
+                "title": str(row.get("title") or ""),
+            }
+            for row in rows
+        ],
+    }
+
+
+def _seed_missing(payload: dict[str, Any], arxiv_id: str) -> list[str]:
+    """Return the seed id when the graph payload marks its own node absent from the corpus.
+
+    Read from the payload the query already returned: the node carries ``in_corpus``,
+    and asking the papers table a second time would be the same fact twice.
+    """
+    base = base_arxiv_id(arxiv_id)
+
+    for node in payload.get("graph", {}).get("nodes", []):
+        if node.get("id") in (arxiv_id, base):
+            return [] if node.get("in_corpus") else [arxiv_id]
+
+    return []
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse the command line, query, print one JSON object."""
     parser = argparse.ArgumentParser(prog="lens.lookup", description=__doc__)
@@ -228,6 +298,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     chunk = sub.add_parser("chunk", help="chunks by id")
     chunk.add_argument("chunk_ids", nargs="+")
 
+    graph = sub.add_parser("graph", help="1-hop citation neighbourhood of a paper")
+    graph.add_argument("arxiv_id")
+    graph.add_argument("--in-limit", type=int, default=None)
+
+    hubs = sub.add_parser("hubs", help="most-cited papers by in-corpus in-degree")
+    hubs.add_argument("--limit", type=int, default=20)
+
     args = parser.parse_args(argv)
 
     from lens.db.connect import connect
@@ -236,6 +313,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         with connect(readonly=True) as conn:
             if args.what == "paper":
                 payload = lookup_paper(conn, args.arxiv_id)
+            elif args.what == "graph":
+                payload = lookup_graph(conn, args.arxiv_id, in_limit=args.in_limit)
+            elif args.what == "hubs":
+                payload = lookup_hubs(conn, args.limit)
             else:
                 payload = lookup_chunks(conn, args.chunk_ids)
     except Exception as exc:  # noqa: BLE001 - a missing database is a message, not a crash

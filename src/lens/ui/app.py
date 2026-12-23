@@ -5,7 +5,7 @@ The UI adds **no pipeline logic**. Every number it shows is read from
 by :func:`lens.observability.replay.replay_turns`, ``answer.md``, and the
 content-addressed blobs behind each tool result.
 
-Two pages, deliberately:
+Three pages, deliberately:
 
 - **Recorded Runs** — read-only: run list → recorded playback. It has **no live
   control at all**, because mode A is a *recording*, not a run. The banner
@@ -13,6 +13,9 @@ Two pages, deliberately:
 - **Live Query** — the live path: shell out to ``python -m lens.run`` and stream its
   stdout. It needs the workstation stack (GPU, DB, Docker, key); on a laptop it
   fails at the press, which is the honest state rather than a disabled mystery.
+- **Citation Graph** — read-only exploration of the offline citation graph: the
+  most-cited papers, and the 1-hop neighbourhood of any paper. It needs the
+  Postgres corpus (through a child process) and calls no model.
 
 Units are kept in a fixed order (U1 list · U2 header · U3 controls + tick ·
 U4 timeline · U5 turn card · U6 meters · U7 evidence · U8 answer · U9 live) so each
@@ -42,12 +45,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
+import networkx as nx
+import plotly.graph_objects as go
 import streamlit as st
 
 from lens.agent import runstore
 from lens.observability.replay import SubTaskStep, ToolStep, Turn
 from lens.tools import evaluate
-from lens.ui import data
+from lens.ui import data, graphs
 
 #: Playback cadence: one turn per fragment tick. ``st.fragment`` needs
 #: Streamlit >= 1.37 — a full-page rerun per tick would make ``Play`` unusable.
@@ -90,7 +95,8 @@ _FENCE_RE = re.compile(r"```[^\n]*\n.*?(?:```|$)", re.DOTALL)
 #: for the same word twice: "Runs" and "Run" read as a typo, not as a distinction.
 PAGE_RECORDED = "Recorded Runs"
 PAGE_LIVE = "Live Query"
-PAGES: list[str] = [PAGE_RECORDED, PAGE_LIVE]
+PAGE_GRAPH = "Citation Graph"
+PAGES: list[str] = [PAGE_RECORDED, PAGE_LIVE, PAGE_GRAPH]
 
 #: Corpus lookups. Separate from the pages above because they are not part of a run:
 #: they answer "does this paper exist" and "what does this chunk say" from the
@@ -105,8 +111,10 @@ TOOL_NONE = "— no tool —"
 STATE: dict[str, Any] = {
     "page": PAGE_RECORDED,  # PAGE_RECORDED | PAGE_LIVE
     "run_id": None,  # the selected run; mirrored in ``st.query_params["run"]``
-    "cursor": 0,  # the last turn shown (playback position)
+    "cursor": 0,  # the last turn shown (playback position, restored on open)
     "playing": False,  # Play is running (drives ``st.fragment(run_every=)``)
+    "graph_seed": data.DEFAULT_GRAPH_SEED,  # the paper the graph page is centred on
+    "graph_chart_key": 0,  # bumped on every move, so a click cannot re-fire
 }
 
 RUN_STATUSES: list[str] = ["all", "completed", "partial", "failed", "interrupted", "running"]
@@ -117,6 +125,13 @@ def _init_state() -> None:
     """Seed every state key once, so no unit has to guard for a missing key."""
     for key, value in STATE.items():
         st.session_state.setdefault(key, value)
+
+    # A list cannot live in STATE: setdefault would share one object across sessions.
+    st.session_state.setdefault("graph_history", [])
+
+    # The playback position per run, so returning to a run resumes where it was
+    # left. A dict cannot live in STATE either, for the same reason.
+    st.session_state.setdefault("cursors", {})
 
     # A page name can outlive a rename of the page itself (session state survives a
     # hot reload), and ``st.radio(index=...)`` raises on a value it does not know.
@@ -131,11 +146,21 @@ def _init_state() -> None:
 
 
 def _open(run_id: str) -> None:
-    """Select ``run_id`` for playback and restart the cursor at turn 0."""
+    """Select ``run_id`` for playback, back at the turn it was left on.
+
+    A run opened for the first time starts at turn 0; a run already visited resumes
+    from its remembered cursor. The position is clamped to the run in
+    :func:`render_playback`, because the log is what knows how many turns exist.
+    """
     st.session_state["run_id"] = run_id
-    st.session_state["cursor"] = 0
+    st.session_state["cursor"] = int(st.session_state["cursors"].get(run_id, 0))
     st.session_state["playing"] = False
     st.query_params["run"] = run_id
+
+
+def _remember_cursor(run_id: str, cursor: int) -> None:
+    """Store the playback position for ``run_id``, so opening it again resumes here."""
+    st.session_state["cursors"][run_id] = cursor
 
 
 @st.cache_data(show_spinner=False)
@@ -231,7 +256,9 @@ def main() -> None:
         page_chunk_lookup()
         return
 
-    if st.session_state["page"] == PAGE_LIVE:
+    if st.session_state["page"] == PAGE_GRAPH:
+        page_graph()
+    elif st.session_state["page"] == PAGE_LIVE:
         page_run()
     else:
         page_runs()
@@ -306,6 +333,7 @@ def page_runs() -> None:
     playing = st.session_state["playing"]
     st.fragment(render_playback, run_every=PLAY_SECONDS if playing else None)(view)
 
+    render_citation_graph(view)
     render_answer(view)
     render_import()
 
@@ -332,9 +360,357 @@ def page_run() -> None:
         _stream_run(query.strip(), run_id.strip())
 
 
+# ------------------------------------------------------------------ graph page
+#: Nodes drawn in one chart. The payload can hold up to 800; a spring layout of
+#: more than this is a hairball, and the table below the chart lists every one.
+GRAPH_NODES = 60
+
+
+def _graph_goto(target: str) -> None:
+    """Centre the graph page on ``target``, remembering where it came from."""
+    cleaned = (target or "").strip()
+
+    if not cleaned or cleaned == st.session_state.get("graph_seed"):
+        return
+
+    history = list(st.session_state.get("graph_history") or [])
+    history.append(st.session_state.get("graph_seed"))
+    st.session_state["graph_history"] = history[-20:]
+    st.session_state["graph_seed"] = cleaned
+    st.session_state["graph_chart_key"] = int(st.session_state.get("graph_chart_key", 0)) + 1
+
+
+def _button_click_row(key: str) -> int | None:
+    """The row a table button names, or ``None`` on any other rerun."""
+    state = st.session_state.get(key)
+    row = getattr(state, "row", None)
+
+    return row if isinstance(row, int) else None
+
+
+def _selected_point(event: Any) -> dict[str, Any] | None:
+    """The first clicked point of a plotly selection event, or ``None``."""
+    selection = getattr(event, "selection", None)
+    points = list(getattr(selection, "points", None) or [])
+
+    return points[0] if points else None
+
+
+def _point_id(point: dict[str, Any] | None, node_ids: Sequence[str]) -> str | None:
+    """The node id behind a clicked point: ``customdata`` first, then its index."""
+    if not isinstance(point, dict):
+        return None
+
+    if point.get("curve_number") not in (None, 1):  # trace 0 is the edge lines
+        return None
+
+    custom = point.get("customdata")
+
+    if isinstance(custom, str) and custom:
+        return custom
+
+    index = point.get("point_index")
+
+    if isinstance(index, int) and 0 <= index < len(node_ids):
+        return node_ids[index]
+
+    return None
+
+
+def _graph_figure(payload: dict[str, Any], seeds: Sequence[str]) -> Any:
+    """A spring-layout chart: seeds blue, in-corpus grey, absent amber."""
+    trimmed = graphs.trim(payload, seeds, GRAPH_NODES)
+    nodes = trimmed["nodes"]
+
+    if not nodes:
+        return None
+
+    seed_set = {str(seed) for seed in seeds}
+    graph = nx.Graph()
+
+    for node in nodes:
+        graph.add_node(str(node.get("id")))
+
+    for edge in trimmed["edges"]:
+        graph.add_edge(str(edge.get("source")), str(edge.get("target")))
+
+    position = nx.spring_layout(graph, seed=7, k=1.1 / max(len(nodes), 1) ** 0.5, iterations=80)
+
+    edge_x: list[float | None] = []
+    edge_y: list[float | None] = []
+    for left, right in graph.edges():
+        edge_x += [position[left][0], position[right][0], None]
+        edge_y += [position[left][1], position[right][1], None]
+
+    ids = [str(node.get("id")) for node in nodes]
+    figures_of_merit = [
+        10 + min(24, 4 * max(int(node.get("in_degree") or 0), 0) ** 0.5) for node in nodes
+    ]
+    colours = [
+        "#1f6feb" if identifier in seed_set else ("#8a8f98" if node.get("in_corpus") else "#d29922")
+        for identifier, node in zip(ids, nodes)
+    ]
+    hover = [
+        f"{identifier}<br>{node.get('title') or 'no title'}"
+        f"<br>in-corpus citations: {int(node.get('in_degree') or 0)}"
+        for identifier, node in zip(ids, nodes)
+    ]
+
+    figure = go.Figure()
+    figure.add_trace(
+        go.Scatter(
+            x=edge_x,
+            y=edge_y,
+            mode="lines",
+            line={"width": 0.6, "color": "#b6bcc6"},
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=[position[identifier][0] for identifier in ids],
+            y=[position[identifier][1] for identifier in ids],
+            mode="markers+text",
+            text=ids,
+            textposition="top center",
+            textfont={"size": 9, "color": "#111111"},
+            customdata=ids,
+            marker={
+                "size": figures_of_merit,
+                "color": colours,
+                "line": {"width": 1, "color": "#ffffff"},
+            },
+            hovertext=hover,
+            hoverinfo="text",
+            showlegend=False,
+        )
+    )
+    figure.update_layout(
+        height=520,
+        margin={"l": 0, "r": 0, "t": 0, "b": 0},
+        plot_bgcolor="#ffffff",
+        xaxis={"visible": False},
+        yaxis={"visible": False},
+        dragmode="pan",
+    )
+
+    return figure
+
+
+def page_graph() -> None:
+    """Citation Graph page (U10): hubs, then the 1-hop neighbourhood of one paper."""
+    st.subheader(PAGE_GRAPH)
+    st.caption(
+        "Read-only over the offline citation graph, in a child process: no model is "
+        "called and no artifact is written. Click **show** on a row, or a node, to move; "
+        f"**Back** returns. At most {GRAPH_NODES} nodes are drawn for readability, "
+        "and the table below the chart lists every retained node."
+    )
+
+    seed = str(st.session_state.get("graph_seed") or data.DEFAULT_GRAPH_SEED)
+    history = list(st.session_state.get("graph_history") or [])
+
+    hubs = data.graph_hubs(20)
+
+    if hubs.get("ok") and hubs.get("found"):
+        st.markdown("**Most-cited papers in the corpus**")
+        hub_rows = [
+            {
+                "id": row["arxiv_id"],
+                "citations": row["in_degree"],
+                "title": row["title"],
+                "open": "show",
+            }
+            for row in hubs["found"]
+        ]
+        st.dataframe(
+            hub_rows,
+            hide_index=True,
+            column_config={
+                "open": st.column_config.ButtonColumn(
+                    "open", type="tertiary", key="graph-hubs-open"
+                ),
+                "citations": st.column_config.NumberColumn(format="%d"),
+            },
+        )
+        clicked = _button_click_row("graph-hubs-open")
+
+        if clicked is not None and 0 <= clicked < len(hub_rows):
+            target = hub_rows[clicked]["id"]
+            if target != seed:
+                _graph_goto(target)
+                st.rerun()
+    else:
+        st.warning(f"hub query failed: {hubs.get('error', 'unknown error')}")
+
+    st.divider()
+    typed_col, show_col, back_col, reset_col = st.columns([3, 1, 1, 1])
+    typed = typed_col.text_input(
+        "arXiv id", key="graph-input", placeholder=seed, label_visibility="collapsed"
+    )
+
+    if show_col.button("Show", key="graph-show", use_container_width=True):
+        if graphs.is_arxiv_id(typed):
+            _graph_goto(typed)
+            st.rerun()
+        else:
+            st.warning(f"{typed!r} is not an arXiv id")
+
+    if back_col.button("Back", key="graph-back", disabled=not history, use_container_width=True):
+        st.session_state["graph_seed"] = history.pop()
+        st.session_state["graph_history"] = history
+        st.session_state["graph_chart_key"] = int(st.session_state["graph_chart_key"]) + 1
+        st.rerun()
+
+    if reset_col.button("Reset", key="graph-reset", use_container_width=True):
+        st.session_state["graph_history"] = []
+        st.session_state["graph_seed"] = data.DEFAULT_GRAPH_SEED
+        st.session_state["graph_chart_key"] = int(st.session_state["graph_chart_key"]) + 1
+        st.rerun()
+
+    st.caption(f"Path: {graphs.breadcrumb(history, seed)}")
+
+    envelope = data.graph_neighbours(seed)
+    if not envelope.get("ok"):
+        st.error(f"lookup failed: {envelope.get('error', 'unknown error')}")
+        return
+
+    payload = envelope.get("neighbours") or {}
+    if envelope.get("missing"):
+        st.info(f"`{seed}` is not in the corpus; the graph returns an isolated node.")
+
+    st.caption(f"**{seed}** \u00b7 {graphs.stats_line(payload)}")
+
+    trimmed = graphs.trim(payload, [seed], GRAPH_NODES)
+    figure = _graph_figure(payload, [seed])
+
+    if figure is None:
+        st.caption("No citation edges for this paper.")
+    else:
+        chart_event = st.plotly_chart(
+            figure,
+            key=f"graph-chart-{st.session_state['graph_chart_key']}",
+            on_select="rerun",
+            selection_mode="points",
+        )
+        target = _point_id(
+            _selected_point(chart_event), [str(node.get("id")) for node in trimmed["nodes"]]
+        )
+        if target and target != seed:
+            _graph_goto(target)
+            st.rerun()
+
+    if trimmed["note"]:
+        st.caption(trimmed["note"])
+
+    st.markdown("**Neighbourhood**")
+    rows = [
+        {
+            **row,
+            "in_corpus": "yes" if row["in_corpus"] else "no",
+            "has_chunks": "yes" if row["has_chunks"] else "no",
+            "open": "show",
+        }
+        for row in graphs.node_rows(payload)
+    ]
+    st.dataframe(
+        rows,
+        hide_index=True,
+        column_config={
+            "open": st.column_config.ButtonColumn("open", type="tertiary", key="graph-nodes-open"),
+            "in_degree": st.column_config.NumberColumn(format="%d"),
+        },
+    )
+    clicked = _button_click_row("graph-nodes-open")
+
+    if clicked is not None and 0 <= clicked < len(rows):
+        target = rows[clicked]["id"]
+        if target != seed:
+            _graph_goto(target)
+            st.rerun()
+
+
+def render_citation_graph(view: data.RunView) -> None:
+    """The run's citation-graph calls, outside the playback fragment.
+
+    Run-level rather than per turn: the chart is heavy, the playback tick would
+    rebuild it every 1.5 s, and the gate summary already sets the precedent of
+    gathering a run-level artifact below the timeline.
+    """
+    calls = [
+        (turn.turn, tool)
+        for turn in view.turns
+        for tool in turn.tools
+        if tool.name == "citation_neighbors"
+    ]
+
+    if not calls:
+        return
+
+    st.divider()
+    st.subheader("Citation Graph (Current Run)")
+    st.caption("The 1-hop neighbourhood the root asked for, read from the recorded payload.")
+
+    index = 0
+    if len(calls) > 1:
+        labels = [
+            f"Turn {turn_no} \u00b7 {len((tool.args or {}).get('arxiv_ids') or [])} Seed(s)"
+            for turn_no, tool in calls
+        ]
+        index = st.radio(
+            "Call",
+            list(range(len(calls))),
+            format_func=labels.__getitem__,
+            horizontal=True,
+            key=f"graph-call-{view.run_id}",
+        )
+
+    turn_no, tool = calls[index]
+    text = data.tool_payload(view.run_id, tool.result_ref)
+
+    if not text:
+        st.caption("The payload blob is missing from this bundle.")
+        return
+
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        st.caption("The payload is not JSON.")
+        return
+
+    seeds = [str(value) for value in (tool.args or {}).get("arxiv_ids") or []]
+    st.caption(f"Turn {turn_no} \u00b7 {graphs.stats_line(payload)}")
+
+    figure = _graph_figure(payload, seeds)
+    if figure is None:
+        st.caption("No nodes in this payload.")
+    else:
+        st.plotly_chart(figure, key=f"run-graph-{view.run_id}-{index}")
+
+    trimmed = graphs.trim(payload, seeds, GRAPH_NODES)
+    if trimmed["note"]:
+        st.caption(trimmed["note"])
+
+    st.dataframe(
+        [
+            {
+                **row,
+                "in_corpus": "yes" if row["in_corpus"] else "no",
+                "has_chunks": "yes" if row["has_chunks"] else "no",
+            }
+            for row in graphs.node_rows(payload)
+        ],
+        hide_index=True,
+    )
+
+
 # -------------------------------------------------------- playback fragment
 def render_playback(view: data.RunView) -> None:
     """The cursor-dependent block (U3–U7), rendered inside one fragment."""
+    # A remembered position can outlive the log (a fork, a re-imported bundle):
+    # clamp before anything indexes ``view.turns`` with it.
+    st.session_state["cursor"] = min(st.session_state["cursor"], max(len(view.turns) - 1, 0))
     _advance(view)
     render_controls(view)
     render_meters(view)
@@ -356,6 +732,7 @@ def _advance(view: data.RunView) -> None:
         return
 
     st.session_state["cursor"] += 1
+    _remember_cursor(view.run_id, st.session_state["cursor"])
 
 
 def render_controls(view: data.RunView) -> None:
@@ -392,7 +769,10 @@ def render_controls(view: data.RunView) -> None:
     # is exactly the reported bug: dropdown says turn 7, the playback is on 5.
     cursor = st.session_state["cursor"]
 
-    if st.session_state.get("jump_sync") != cursor:
+    # The picker owns its widget state, so it is re-pointed at the cursor whenever
+    # that moved — or whenever the page was left and returned to, which drops the
+    # widget and would make it report its first option (turn 0) as a jump.
+    if "jump_turn" not in st.session_state or st.session_state.get("jump_sync") != cursor:
         st.session_state["jump_turn"] = cursor
         st.session_state["jump_sync"] = cursor
 
@@ -407,6 +787,10 @@ def render_controls(view: data.RunView) -> None:
     if jumped != cursor:
         st.session_state["cursor"] = jumped
         st.session_state["playing"] = False
+
+    # Step, jump and the Play tick all land here with the movement already applied,
+    # so one write remembers the position for this run.
+    _remember_cursor(view.run_id, st.session_state["cursor"])
 
     with export.popover("Export"):
         destination = st.text_input(
@@ -922,6 +1306,9 @@ def render_tool(run_id: str, tool: ToolStep, slot: str) -> None:
 
     toggle_key = f"payload::{run_id}::{slot}"
     show = columns[4].checkbox("Full Payload", key=toggle_key, help="Show the full result")
+
+    if tool.name == "citation_neighbors":
+        st.caption("Chart: **Citation Graph (this run)**, below the timeline.")
 
     if tool.error:
         st.error(f"tool error: {tool.error.get('type')}: {tool.error.get('message')}")

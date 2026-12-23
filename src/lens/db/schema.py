@@ -40,6 +40,43 @@ from psycopg import sql
 
 from lens import config
 
+# No foreign key: a TEI id absent from papers must not abort the load; the builder reports it.
+CITATION_EDGES_DDL = """
+    CREATE TABLE IF NOT EXISTS citation_edges (
+        source_id TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        channel   TEXT NOT NULL,
+        ref_year  INT,
+        PRIMARY KEY (source_id, target_id)
+    )
+"""
+
+CITATION_REFS_DDL = """
+    CREATE TABLE IF NOT EXISTS citation_refs (
+        source_id TEXT PRIMARY KEY,
+        out_total INT NOT NULL,
+        out_resolved INT NOT NULL,
+        out_arxiv_missing INT NOT NULL,
+        out_no_id INT NOT NULL
+    )
+"""
+
+CITATION_TARGET_INDEX_DDL = (
+    "CREATE INDEX IF NOT EXISTS citation_edges_target ON citation_edges (target_id)"
+)
+
+
+def grant_select_statement(role_name: str) -> sql.Composed:
+    """Return the read-only ``GRANT SELECT`` over every table the read path reads.
+
+    ``citation_edges`` and ``citation_refs`` are in the list because the query
+    helper joins them through the read-only role; omitting one turns a traversal
+    into a permission error at runtime, not at migration time.
+    """
+    return sql.SQL("GRANT SELECT ON papers, chunks, citation_edges, citation_refs TO {}").format(
+        sql.Identifier(role_name)
+    )
+
 
 def apply_schema(conn: psycopg.Connection) -> None:
     """Idempotently create the full LENS schema on ``conn``.
@@ -73,12 +110,18 @@ def apply_schema(conn: psycopg.Connection) -> None:
 
        plus a B-tree ``chunks_arxiv_id`` on ``chunks (arxiv_id)`` for the deep
        stage's per-paper filter.
-    5. The read-only role ``config.LENS_DB_RO_USER`` with ``LOGIN PASSWORD``
+    5. The two citation-graph tables :data:`CITATION_EDGES_DDL` and
+       :data:`CITATION_REFS_DDL`, plus a B-tree on ``citation_edges (target_id)``
+       for the cited-by lookup. They are created empty and filled by
+       ``scripts/build_citations.py``; ``target_id`` carries no foreign key, so a
+       bibliography naming a paper outside the corpus cannot abort a load.
+    6. The read-only role ``config.LENS_DB_RO_USER`` with ``LOGIN PASSWORD``
        ``config.LENS_DB_RO_PASSWORD``. ``CREATE ROLE`` has no ``IF NOT EXISTS``,
        so its presence is checked against ``pg_roles`` first; the name and
        password are composed with :mod:`psycopg.sql` (``Identifier`` /
        ``Literal``) — a role name is an identifier, not a bindable value.
-    6. ``GRANT SELECT ON papers, chunks TO <role>`` — read access **only**. The
+    7. ``GRANT SELECT`` on ``papers``, ``chunks``, ``citation_edges`` and
+       ``citation_refs`` — read access **only**. The
        grant is idempotent and runs on every call, so a pre-existing role keeps
        access even if the tables were dropped and recreated. No
        INSERT/UPDATE/DELETE is granted — that denial is the verify clause;
@@ -151,9 +194,7 @@ def apply_schema(conn: psycopg.Connection) -> None:
         sql.Identifier(role_name), sql.Literal(role_password)
     )
 
-    grant_select_query = sql.SQL("GRANT SELECT ON papers, chunks TO {}").format(
-        sql.Identifier(role_name)
-    )
+    grant_select_query = grant_select_statement(role_name)
 
     with conn.cursor() as cur:
         cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
@@ -171,6 +212,12 @@ def apply_schema(conn: psycopg.Connection) -> None:
         # the whole chunks table for them.
         cur.execute("CREATE INDEX IF NOT EXISTS chunks_arxiv_id ON chunks (arxiv_id)")
 
+        cur.execute(CITATION_EDGES_DDL)
+        cur.execute(CITATION_REFS_DDL)
+        # The graph is queried in both directions; the primary key index only
+        # serves paper -> cited paper.
+        cur.execute(CITATION_TARGET_INDEX_DDL)
+
         # Guard the role creation (CREATE ROLE has no IF NOT EXISTS).
         cur.execute("SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = %s", (role_name,))
         if cur.fetchone() is None:
@@ -184,8 +231,10 @@ def apply_schema(conn: psycopg.Connection) -> None:
 def drop_schema(conn: psycopg.Connection) -> None:
     """Reverse :func:`apply_schema` for tests/dev; idempotent.
 
-    Drop in FK-safe order: ``DROP TABLE IF EXISTS chunks;`` then
-    ``papers`` (chunks references papers), then ``DROP ROLE IF EXISTS
+    Drop in FK-safe order: ``citation_edges`` and ``citation_refs`` (they
+    reference nothing and are read by the query helper), then
+    ``DROP TABLE IF EXISTS chunks;`` then ``papers`` (chunks references
+    papers), then ``DROP ROLE IF EXISTS
     <config.LENS_DB_RO_USER>``. Table drops remove that role's table-level
     grant, so the role drop should succeed; if PostgreSQL still objects, revoke
     the leftover privilege first.
@@ -193,6 +242,8 @@ def drop_schema(conn: psycopg.Connection) -> None:
     role_name = config.LENS_DB_RO_USER
 
     with conn.cursor() as cur:
+        cur.execute("DROP TABLE IF EXISTS citation_edges")
+        cur.execute("DROP TABLE IF EXISTS citation_refs")
         cur.execute("DROP TABLE IF EXISTS chunks")
         cur.execute("DROP TABLE IF EXISTS papers")
 
@@ -207,7 +258,8 @@ def drop_schema(conn: psycopg.Connection) -> None:
 
 
 def tables_exist(conn: psycopg.Connection) -> dict[str, bool]:
-    """Return ``{"papers": bool, "chunks": bool}`` for the current database.
+    """Return one ``bool`` per schema table: ``papers``, ``chunks``,
+    ``citation_edges``, ``citation_refs``.
 
     One lookup against ``information_schema.tables``; the existence check used
     by tests and ``scripts/setup_db.py``.
@@ -215,8 +267,14 @@ def tables_exist(conn: psycopg.Connection) -> dict[str, bool]:
     with conn.cursor() as cur:
         cur.execute(
             "SELECT table_name FROM information_schema.tables "
-            "WHERE table_schema = 'public' AND table_name IN ('papers', 'chunks')"
+            "WHERE table_schema = 'public' AND table_name IN "
+            "('papers', 'chunks', 'citation_edges', 'citation_refs')"
         )
         found = {row[0] for row in cur.fetchall()}
 
-    return {"papers": "papers" in found, "chunks": "chunks" in found}
+    return {
+        "papers": "papers" in found,
+        "chunks": "chunks" in found,
+        "citation_edges": "citation_edges" in found,
+        "citation_refs": "citation_refs" in found,
+    }

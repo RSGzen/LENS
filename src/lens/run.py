@@ -34,6 +34,7 @@ from lens.agent.segmentation import validate_buckets
 from lens.agent.tool_registry import ToolRegistry
 from lens.agent.tool_server import ToolServer
 from lens.clients import LensClient
+from lens.dataset.citations import neighbours
 from lens.db.connect import connect
 from lens.embeddings import Embedder
 from lens.kg_extract import GlinerExtractor
@@ -255,6 +256,14 @@ def build_runtime(
 
         if config.KG_ENABLED:
             registry.register("build_kg", build_kg_tool)
+
+        if config.CITATION_GRAPH_ENABLED:
+
+            def citation_neighbors_tool(arxiv_ids: list[str]) -> dict[str, Any]:
+                """Return the 1-hop citation neighbourhood of these papers (node-link JSON)."""
+                return neighbours(conn, arxiv_ids)
+
+            registry.register("citation_neighbors", citation_neighbors_tool)
 
     if retrieve and sql_is_allowed(recorded=recorded, allow_sql=allow_sql):
         sql_conn = connect(readonly=True, autocommit=False)

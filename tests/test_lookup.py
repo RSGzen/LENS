@@ -156,6 +156,109 @@ class ChunkLookupTestCase(unittest.TestCase):
         self.assertIn("at most", payload["error"])
 
 
+class HubsLookupTestCase(unittest.TestCase):
+    def test_rows_come_back_with_degree_and_title(self) -> None:
+        conn = _Conn(
+            [("2303.08774", 10705, "GPT-4 Technical Report"), ("2201.11903", 9962, None)],
+            ["arxiv_id", "in_degree", "title"],
+        )
+        result = lookup.lookup_hubs(conn, 5)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            result["found"],
+            [
+                {"arxiv_id": "2303.08774", "in_degree": 10705, "title": "GPT-4 Technical Report"},
+                {"arxiv_id": "2201.11903", "in_degree": 9962, "title": ""},
+            ],
+        )
+        self.assertEqual(conn.cursor_obj.params, (5,))
+
+    def test_a_bad_limit_is_a_failure(self) -> None:
+        for limit in (0, -1, 101):
+            result = lookup.lookup_hubs(_Conn([], ["arxiv_id", "in_degree", "title"]), limit)
+
+            self.assertFalse(result["ok"])
+
+
+class GraphLookupTestCase(unittest.TestCase):
+    SEED = "2512.24601"
+
+    @staticmethod
+    def _payload(*, in_corpus: bool = True, seed: str = SEED) -> dict:
+        """A node-link payload shaped like ``citations.neighbours`` returns."""
+        return {
+            "graph": {
+                "directed": True,
+                "multigraph": True,
+                "graph": {},
+                "nodes": [
+                    {"id": seed, "in_corpus": in_corpus, "in_degree": 0},
+                    {"id": "2407.21049", "in_corpus": True, "in_degree": 1},
+                ],
+                "links": [{"source": seed, "target": "2407.21049"}],
+            },
+            "summary": {"papers": 2, "edges": 1},
+            "stats": {"seeds": 1, "nodes": 2, "edges": 1},
+        }
+
+    def test_the_payload_is_returned_unchanged(self) -> None:
+        payload = self._payload()
+        conn = _Conn([], [])
+
+        with patch("lens.lookup.neighbours", return_value=payload) as fake:
+            result = lookup.lookup_graph(conn, f" {self.SEED} ")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["neighbours"], payload)
+        self.assertEqual(result["missing"], [])
+        fake.assert_called_once_with(conn, [self.SEED], in_limit=None)
+
+    def test_a_seed_outside_the_corpus_is_reported_missing(self) -> None:
+        payload = self._payload(in_corpus=False)
+
+        with patch("lens.lookup.neighbours", return_value=payload):
+            result = lookup.lookup_graph(_Conn([], []), self.SEED)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["missing"], [self.SEED])
+
+    def test_a_bad_id_is_refused_before_any_query(self) -> None:
+        with patch("lens.lookup.neighbours") as fake:
+            result = lookup.lookup_graph(_Conn([], []), "not-an-id")
+
+        self.assertFalse(result["ok"])
+        self.assertIn("not-an-id", result["error"])
+        self.assertIn("YYMM.NNNN", result["error"])
+        fake.assert_not_called()
+
+    def test_in_limit_reaches_the_query(self) -> None:
+        with patch("lens.lookup.neighbours", return_value=self._payload()) as fake:
+            lookup.lookup_graph(_Conn([], []), self.SEED, in_limit=5)
+
+        self.assertEqual(fake.call_args.kwargs, {"in_limit": 5})
+
+    def test_the_flag_reaches_the_query_from_the_command_line(self) -> None:
+        conn = _Conn([], [])
+        buffer = io.StringIO()
+
+        with patch("lens.lookup.neighbours", return_value=self._payload()) as fake:
+            with patch("lens.db.connect.connect", return_value=conn):
+                with redirect_stdout(buffer):
+                    code = lookup.main(["graph", self.SEED, "--in-limit", "7"])
+
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(buffer.getvalue())["ok"])
+        self.assertEqual(fake.call_args.kwargs, {"in_limit": 7})
+
+    def test_a_failed_query_is_a_message_not_a_traceback(self) -> None:
+        with patch("lens.lookup.neighbours", side_effect=RuntimeError("boom")):
+            result = lookup.lookup_graph(_Conn([], []), self.SEED)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "query failed: RuntimeError")
+
+
 class MainTestCase(unittest.TestCase):
     def test_it_prints_one_json_object(self) -> None:
         conn = _Conn([PAPER_ROW], list(lookup.PAPER_COLUMNS))

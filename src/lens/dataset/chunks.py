@@ -150,8 +150,9 @@ def load_chunks(
             (The runner mirrors these lines to the timestamped run log.)
       3. Return ``(papers_processed, chunks_processed)``.
 
-    Do **not** build the HNSW index here — drop it before the load and rebuild
-    afterwards via ``scripts/build_indexes.py``.
+    Do **not** build a chunk HNSW index here: the deep stage searches the
+    ``chunks_arxiv_id`` B-tree, and only the paper index is built by
+    ``scripts/build_indexes.py``.
     """
     register_vector(conn)
 

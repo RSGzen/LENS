@@ -106,6 +106,26 @@ class PromptVariantTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prompt(variant="vibes")
 
+    def test_citation_block_follows_the_harness_flag(self) -> None:
+        text = prompt(variant="full", citation_graph=True)
+
+        self.assertIn("Citation graph", text)
+        self.assertIn("citation_neighbors", text)
+
+        off = prompt(variant="full", citation_graph=False)
+
+        self.assertNotIn("Citation graph", off)
+        self.assertNotIn("citation_neighbors", off)
+
+    def test_citation_block_is_full_only(self) -> None:
+        # The flat and document arms have no retrieval tools, so a citation block
+        # there would advertise a call that cannot exist.
+        for variant in ("naive", "document"):
+            text = prompt(variant=variant, citation_graph=True)
+
+            self.assertNotIn("Citation graph", text)
+            self.assertNotIn("citation_neighbors", text)
+
 
 class SubCallRouteTests(unittest.TestCase):
     def test_route_absent_when_sub_calls_are_off(self) -> None:
@@ -137,6 +157,30 @@ class ArmFingerprintTests(unittest.TestCase):
         self.assertEqual(arm["mode"]["sub_calls"], config.SUB_CALLS_ENABLED)
         self.assertEqual(arm["mode"]["document_evidence"], config.DOCUMENT_EVIDENCE)
         self.assertIn("documents", arm["mode"])
+
+    def test_records_the_citation_graph_flags(self) -> None:
+        # A run that had the graph switched on must not look like one that did
+        # not: the tool changes the prompt, and the caps change its payload.
+        with (
+            patch.object(config, "CITATION_GRAPH_ENABLED", True),
+            patch.object(config, "CITATION_IN_LIMIT", 7),
+            patch.object(config, "CITATION_MAX_NODES", 42),
+            patch.object(config, "CITATION_ABSTRACT_CHARS", 11),
+        ):
+            arm = arm_fingerprint(recorded=True, replay=True)
+
+        self.assertEqual(
+            arm["citations"],
+            {"enabled": True, "in_limit": 7, "max_nodes": 42, "abstract_chars": 11},
+        )
+
+    def test_records_the_context_caps(self) -> None:
+        # The observation cap changes cost by ~27 % and the number of capped runs;
+        # an unrecorded cap made two arms indistinguishable in the manifest.
+        arm = arm_fingerprint(recorded=True, replay=True)
+
+        self.assertEqual(arm["context"]["observation_chars"], config.TOOL_RESULT_SUMMARY_CHARS)
+        self.assertEqual(arm["context"]["stdout_chars"], config.SANDBOX_STDOUT_MAX_CHARS)
 
     def test_a_document_run_records_the_file_and_its_hash(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -1007,6 +1007,20 @@ def render_answer_html(view: RunView) -> str:
 LOOKUP_TIMEOUT_S = 30
 
 
+#: The paper the graph page opens on: the corpus's own recursive-language-model work.
+DEFAULT_GRAPH_SEED = "2512.24601"
+
+
+def graph_neighbours(arxiv_id: str) -> dict[str, Any]:
+    """Return the 1-hop citation subgraph of one paper (child process, read-only)."""
+    return _run_lookup("graph", str(arxiv_id or "").strip())
+
+
+def graph_hubs(limit: int = 20) -> dict[str, Any]:
+    """Return the most-cited papers by in-corpus in-degree."""
+    return _run_lookup("hubs", "--limit", str(int(limit)))
+
+
 def _run_lookup(*args: str) -> dict[str, Any]:
     """Run one lookup in a child process and parse its JSON envelope.
 

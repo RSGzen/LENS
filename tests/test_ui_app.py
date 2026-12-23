@@ -296,6 +296,62 @@ class UiAppTestCase(unittest.TestCase):
         self.assertEqual(at.selectbox(key="jump_turn").value, 0)
         self.assertIn("turn 1 of 2", [bar.text for bar in at.progress])
 
+    def _pick(self, at: "AppTest", run_id: str) -> None:
+        """Open ``run_id`` from the picker.
+
+        ``picker_sync`` is one run behind ``_open``, and the page re-points the widget
+        before it is drawn, so the selection needs a rerun of its own to stick.
+        """
+        at.run()
+        at.selectbox(key="run_picker").select(run_id).run()
+
+    def test_the_cursor_survives_leaving_the_page(self) -> None:
+        from lens.ui.app import PAGE_LIVE, PAGE_RECORDED
+
+        at = self._app()
+        step = [button for button in at.button if button.label.endswith("Step ▶")][0]
+        step.click().run()
+        self.assertEqual(at.session_state["cursor"], 1)
+
+        at.session_state["page"] = PAGE_LIVE
+        at.run()
+        at.session_state["page"] = PAGE_RECORDED
+        at.run()
+
+        self.assertEqual(at.session_state["cursor"], 1)
+        self.assertEqual([str(e.value) for e in at.exception], [])
+
+    def test_each_run_keeps_its_own_cursor(self) -> None:
+        # The position belongs to the run, not to the page: opening a second run
+        # starts at its own turn 0 and reopening the first resumes where it was left.
+        self._make_run("run-ui-2")
+        at = self._app()
+        step = [button for button in at.button if button.label.endswith("Step ▶")][0]
+        step.click().run()
+        self.assertEqual(at.session_state["cursor"], 1)
+
+        self._pick(at, "run-ui-2")
+        self.assertEqual(at.session_state["run_id"], "run-ui-2")
+        self.assertEqual(at.session_state["cursor"], 0)
+
+        self._pick(at, "run-ui")
+        self.assertEqual(at.session_state["run_id"], "run-ui")
+        self.assertEqual(at.session_state["cursor"], 1)
+        self.assertEqual([str(e.value) for e in at.exception], [])
+
+    def test_a_remembered_cursor_past_the_last_turn_is_clamped(self) -> None:
+        # A stale entry (or a log that shrank) must not point past the end: the
+        # meters index `turns[cursor]`, so an out-of-range cursor would raise.
+        at = AppTest.from_file(str(APP), default_timeout=120)
+        at.session_state["cursors"] = {"run-ui": 99}
+        at.run()
+
+        at.selectbox(key="run_picker").select("run-ui").run()
+
+        self.assertEqual(at.session_state["run_id"], "run-ui")
+        self.assertEqual(at.session_state["cursor"], 1)  # two turns, so last is 1
+        self.assertEqual([str(e.value) for e in at.exception], [])
+
     def test_reasoning_is_shown_outside_the_expander(self) -> None:
         at = self._app()
 
@@ -494,11 +550,11 @@ class UiAppTestCase(unittest.TestCase):
         self.assertTrue(any("the chunk the corpus stores" in block.value for block in at.code))
 
     def test_page_names_separate_recording_from_live(self) -> None:
-        from lens.ui.app import PAGE_LIVE, PAGE_RECORDED, PAGES
+        from lens.ui.app import PAGE_GRAPH, PAGE_LIVE, PAGE_RECORDED, PAGES
 
         at = self._app()
 
-        self.assertEqual(PAGES, [PAGE_RECORDED, PAGE_LIVE])
+        self.assertEqual(PAGES, [PAGE_RECORDED, PAGE_LIVE, PAGE_GRAPH])
         self.assertEqual(at.session_state["page"], PAGE_RECORDED)
         self.assertEqual([option for option in at.radio[0].options], PAGES)
 
@@ -526,6 +582,181 @@ class UiAppTestCase(unittest.TestCase):
 
         self.assertEqual([str(e.value) for e in at.exception], [])
         self.assertTrue(any(button.label == "Run" for button in at.button))
+
+
+GRAPH_PAYLOAD = {
+    "graph": {
+        "directed": True,
+        "multigraph": True,
+        "graph": {},
+        "nodes": [
+            {
+                "id": "2512.24601",
+                "title": "Recursive Language Models",
+                "year": 2025,
+                "in_degree": 3,
+                "in_corpus": True,
+                "has_chunks": True,
+            },
+            {
+                "id": "2412.15204",
+                "title": "LongBench v2",
+                "year": 2024,
+                "in_degree": 7,
+                "in_corpus": True,
+                "has_chunks": True,
+            },
+        ],
+        "edges": [
+            {
+                "source": "2512.24601",
+                "target": "2412.15204",
+                "channel": "title",
+                "ref_year": 2025,
+                "dangling": False,
+            }
+        ],
+    },
+    "summary": {"papers": 2, "edges": 1, "dangling": 0, "top_cited": []},
+    "stats": {
+        "seeds": 1,
+        "nodes": 2,
+        "edges": 1,
+        "nodes_dropped": 0,
+        "edges_dropped": 0,
+        "in_limit": 25,
+        "max_nodes": 800,
+        "truncated": False,
+    },
+}
+
+
+@unittest.skipUnless(HAS_STREAMLIT, "streamlit is an optional extra (uv sync --extra ui)")
+class UiGraphPageTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self._orig_config = config_module.LENS_RUNS_ROOT_PATH
+        self._orig_trajectory = trajectory_module.LENS_RUNS_ROOT_PATH
+        config_module.LENS_RUNS_ROOT_PATH = self.root
+        trajectory_module.LENS_RUNS_ROOT_PATH = self.root
+        self._make_graph_run("run-graph")
+
+    def tearDown(self) -> None:
+        config_module.LENS_RUNS_ROOT_PATH = self._orig_config
+        trajectory_module.LENS_RUNS_ROOT_PATH = self._orig_trajectory
+        self._tmp.cleanup()
+
+    def _make_graph_run(self, run_id: str) -> None:
+        """One turn that called ``citation_neighbors``, and the payload it got."""
+        traj = Trajectory(run_id)
+        traj.log_event(
+            trace_ctx=TraceCtx(run_id, 0, "root"),
+            call_type="chat",
+            action="chat.completion",
+            model="deepseek/deepseek-v4.1-flash",
+            provider="wafer/us",
+            prompt_ref=traj.store_blob(json.dumps({"messages": []})),
+            completion_ref=traj.store_blob("I will check the citation neighbourhood."),
+            tokens_in=100,
+            tokens_out=20,
+            cost_usd=0.01,
+            latency_ms=800,
+        )
+        traj.log_event(
+            trace_ctx=TraceCtx(run_id, 0, "tool"),
+            call_type="tool",
+            action="tool.dispatch",
+            tool="citation_neighbors",
+            args_hash="graph-0",
+            args_ref=traj.store_blob(json.dumps({"arxiv_ids": ["2512.24601"]})),
+            result_ref=traj.store_blob(json.dumps(GRAPH_PAYLOAD)),
+            result_summary="citation_neighbors: 2 nodes",
+            latency_ms=90,
+        )
+        runstore.write_manifest(
+            self.root / run_id,
+            runstore.RunManifest(
+                run_id=run_id,
+                query="which paper cites LongBench v2?",
+                status="completed",
+                created_at="2026-11-28T09:00:00+00:00",
+                updated_at="2026-11-28T09:05:00+00:00",
+                caps={"cost_usd": 0.5, "iterations": 10},
+                totals={"cost_usd": 0.01},
+                iterations=1,
+            ),
+        )
+        (self.root / run_id / "answer.md").write_text("an answer\n", encoding="utf-8")
+
+    def _app(self, page: str) -> "AppTest":
+        at = AppTest.from_file(str(APP), default_timeout=120)
+        at.session_state["page"] = page
+        at.session_state["run_id"] = "run-graph"
+        at.run()
+        return at
+
+    def _canned(self):
+        return (
+            patch.object(
+                data,
+                "graph_hubs",
+                return_value={
+                    "ok": True,
+                    "found": [
+                        {
+                            "arxiv_id": "2512.24601",
+                            "in_degree": 33,
+                            "title": "Recursive Language Models",
+                        }
+                    ],
+                },
+            ),
+            patch.object(
+                data,
+                "graph_neighbours",
+                return_value={"ok": True, "neighbours": GRAPH_PAYLOAD, "missing": []},
+            ),
+        )
+
+    def test_the_run_shows_its_citation_graph_section(self) -> None:
+        from lens.ui.app import PAGE_RECORDED
+
+        at = self._app(PAGE_RECORDED)
+
+        self.assertEqual([str(e.value) for e in at.exception], [])
+        self.assertIn("Citation Graph (Current Run)", [s.value for s in at.subheader])
+
+    def test_the_graph_page_renders_a_canned_neighbourhood(self) -> None:
+        from lens.ui.app import PAGE_GRAPH
+
+        hubs, neighbours = self._canned()
+        with hubs, neighbours:
+            at = self._app(PAGE_GRAPH)
+
+        self.assertEqual([str(e.value) for e in at.exception], [])
+        self.assertIn(PAGE_GRAPH, [s.value for s in at.subheader])
+        self.assertTrue(any("2512.24601" in c.value for c in at.caption))
+
+    def test_back_returns_to_the_previous_seed(self) -> None:
+        from lens.ui.app import PAGE_GRAPH
+
+        hubs, neighbours = self._canned()
+        with hubs, neighbours:
+            at = AppTest.from_file(str(APP), default_timeout=120)
+            at.session_state["page"] = PAGE_GRAPH
+            at.session_state["graph_seed"] = "2512.24601"
+            at.session_state["graph_history"] = ["2412.15204"]
+            at.run()
+
+            back = [button for button in at.button if button.key == "graph-back"][0]
+            self.assertFalse(back.disabled)
+            back.click()
+            at.run()
+
+        self.assertEqual([str(e.value) for e in at.exception], [])
+        self.assertEqual(at.session_state["graph_seed"], "2412.15204")
+        self.assertEqual(at.session_state["graph_history"], [])
 
 
 if __name__ == "__main__":
